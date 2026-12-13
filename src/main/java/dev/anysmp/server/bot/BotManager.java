@@ -94,7 +94,7 @@ public final class BotManager {
         int bridgeCd; // bridging over gaps
         // the herald after the horn stays as a companion: flies around the owner, watches fights, chats
         boolean companion, hornPending, restock; int restockCd, restockWait; Vec3d hornAt, hornDir; int cState, cTick, cFlyCd = 300, chatCd = 1200, chatLook, cTries; boolean cGoto; double cDir = 1;
-        int distract, fidgetSneak, flinch; float lastHealth = 20f; double skill = 0.6 + Math.random() * 0.4, nerve = 0.75 + Math.random() * 0.5; /* each bot is a different player: skill (aim, reflexes) and nerve (when it heals) */ double groundY = Double.NaN; int safeCd; boolean swimUp; // safety: where it last stood, cooldown, swimming up for air
+        int distract, fidgetSneak, flinch; double skill = 0.6 + Math.random() * 0.4, nerve = 0.75 + Math.random() * 0.5; /* each bot is a different player: skill (aim, reflexes) and nerve (when it heals) */ double groundY = Double.NaN; int safeCd; boolean swimUp; // safety: where it last stood, cooldown, swimming up for air
         Bot(String name, String owner, Type type) {
             this.name = name; this.owner = owner; this.type = type;
             this.totems = switch (type) { case NAKED -> 0; case STACKED -> 6; case HARD, SLAYER -> 3; case NULL, MAFIA -> 0; default -> 2; };
