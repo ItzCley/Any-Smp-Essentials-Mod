@@ -26,12 +26,12 @@ import java.util.*;
  */
 public class AnySmpScreen extends Screen {
     // Acrylic: dark tinted glass with white overlays at low alpha, over the blurred world behind it.
-    private static final int PANEL = 0xC4101320, SIDEBAR = 0x18FFFFFF, DIVIDER = 0x26FFFFFF, ROW = 0x12FFFFFF, ROW_HOVER = 0x26FFFFFF,
-            TILE = 0x20FFFFFF, SEARCH = 0x26000000, SEARCH_BORDER = 0x38FFFFFF, PILL = 0x707C5CFF, BAR = 0xFFB4A0FF, ACCENT = 0xFF7C5CFF,
-            ACCENT_LIGHT = 0xFFA58BFF, TEXT = 0xFFF5F7FB, MUTED = 0xFFA6ADBF, BADGE = 0x2AFFFFFF, BADGE_TEXT = 0xFFCBD0DE, OFF = 0x48FFFFFF,
-            TOOLTIP_BG = 0xEE170D2B, TOOLTIP_EDGE = 0xAA9B7DFF;
+    private static final int PANEL = 0xD20B0D14, SIDEBAR = 0x0EFFFFFF, DIVIDER = 0x1CFFFFFF, ROW = 0x0FFFFFFF, ROW_HOVER = 0x1FFFFFFF,
+            TILE = 0x1AFFFFFF, SEARCH = 0x30000000, SEARCH_BORDER = 0x30FFFFFF, PILL = 0x486366F1, BAR = 0xFF818CF8, ACCENT = 0xFF6366F1,
+            ACCENT_LIGHT = 0xFF818CF8, TEXT = 0xFFF4F6FB, MUTED = 0xFF98A1B5, BADGE = 0x20FFFFFF, BADGE_TEXT = 0xFFC3C9DA, OFF = 0x40FFFFFF,
+            VALUE = 0xFFA5B4FC, TOOLTIP_BG = 0xF0121420, TOOLTIP_EDGE = 0x90818CF8;
     private static float FADE = 1f; // open animation: everything fades in
-    private static final int W = 460, H = 240, SIDE = 102, LIST_TOP = 58, FOOT = 22, ROW_H = 22;
+    private static final int W = 500, H = 280, SIDE = 118, LIST_TOP = 66, FOOT = 26, ROW_H = 26, NAV_H = 24, SET_H = 28;
 
     private enum Filter { ALL("All"), ON("On"), OFF("Off"), STARRED("Starred"); final String label; Filter(String l) { label = l; } }
 
@@ -72,7 +72,7 @@ public class AnySmpScreen extends Screen {
     @Override
     protected void init() {
         x0 = (width - W) / 2; y0 = (height - H) / 2;
-        search = new TextFieldWidget(textRenderer, x0 + SIDE + 28, y0 + 40, W - SIDE - 70, 12, Text.literal("Search features"));
+        search = new TextFieldWidget(textRenderer, x0 + SIDE + 30, y0 + 43, W - SIDE - 74, 12, Text.literal("Search features"));
         search.setDrawsBackground(false);
         search.setPlaceholder(UiFont.t("Search features"));
         search.setText(query);
@@ -122,6 +122,8 @@ public class AnySmpScreen extends Screen {
         }
         return out;
     }
+    private int prevX() { return x0 + W - 14 - 36; }
+    private int nextX() { return x0 + W - 14 - 16; }
     private int listTop() { return y0 + LIST_TOP; }
     private int perPage() { return (H - LIST_TOP - FOOT - 4) / ROW_H; }
     private int pages(int n) { return Math.max(1, (n + perPage() - 1) / perPage()); }
@@ -175,13 +177,13 @@ public class AnySmpScreen extends Screen {
     private static String fmt(double v) { return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v); }
 
     private void iconRow(DrawContext c, int x, int y, int w, Item icon, String name, String desc, boolean hover) {
-        rr(c, x, y, w, ROW_H - 2, 3, hover ? ROW_HOVER : ROW);
-        c.fill(x + 3, y, x + w - 3, y + 1, a(hover ? 0x30FFFFFF : 0x16FFFFFF)); // light catching the top edge
-        if (hover) outline(c, x, y, w, ROW_H - 2, 3, 0x50FFFFFF);
-        rr(c, x + 3, y + 2, 18, 18, 3, TILE);
-        c.drawItem(new ItemStack(icon), x + 4, y + 3);
-        text(c, name, x + 26, y + 3, TEXT, true);
-        text(c, fit(desc, w - 120, false), x + 26, y + 12, MUTED, false);
+        int h = ROW_H - 3;
+        rr(c, x, y, w, h, 6, hover ? ROW_HOVER : ROW);
+        outline(c, x, y, w, h, 6, hover ? 0x40FFFFFF : 0x12FFFFFF);
+        rr(c, x + 4, y + 3, 20, 20 - 0, 5, hover ? 0x2AFFFFFF : TILE);
+        c.drawItem(new ItemStack(icon), x + 6, y + 5);
+        text(c, name, x + 31, y + 4, TEXT, true);
+        text(c, fit(desc, w - 40, false), x + 31, y + 14, MUTED, false);
     }
 
     // ---------- render ----------
@@ -191,56 +193,62 @@ public class AnySmpScreen extends Screen {
         FADE = 1f - (1f - t) * (1f - t); // ease-out
         super.renderBackground(ctx, mx, my, delta); // the game's own blur behind the panel is what makes the glass look like acrylic
 
-        for (int i = 3; i >= 1; i--) outline(ctx, x0 - i, y0 - i, W + 2 * i, H + 2 * i, 6 + i, ((0x22 / i) << 24) | 0x7C5CFF); // soft violet glow
-        rr(ctx, x0, y0, W, H, 6, PANEL);
-        ctx.fillGradient(x0 + 2, y0 + 1, x0 + W - 2, y0 + 64, a(0x26FFFFFF), a(0x00FFFFFF)); // sheen across the top
-        ctx.fillGradient(x0 + 2, y0 + H - 40, x0 + W - 2, y0 + H - 1, a(0x00000000), a(0x30000000)); // a little depth at the bottom
-        outline(ctx, x0, y0, W, H, 6, 0x48FFFFFF);
-        ctx.fill(x0 + 7, y0, x0 + W - 7, y0 + 1, a(0x80FFFFFF));
+        for (int i = 8; i >= 1; i--) outline(ctx, x0 - i, y0 - i + 2, W + 2 * i, H + 2 * i, 10 + i, ((0x16 / Math.max(1, i / 2)) << 24)); // soft drop shadow
+        rr(ctx, x0, y0, W, H, 10, PANEL);
+        ctx.fillGradient(x0 + 2, y0 + 1, x0 + W - 2, y0 + 70, a(0x1CFFFFFF), a(0x00FFFFFF)); // sheen across the top
+        ctx.fillGradient(x0 + 2, y0 + H - 44, x0 + W - 2, y0 + H - 1, a(0x00000000), a(0x28000000)); // a little depth at the bottom
+        outline(ctx, x0, y0, W, H, 10, 0x30FFFFFF);
+        ctx.fill(x0 + 12, y0, x0 + W - 12, y0 + 1, a(0x70FFFFFF));
 
-        // floating glass sidebar
-        rr(ctx, x0 + 4, y0 + 4, SIDE - 6, H - 8, 5, SIDEBAR);
-        outline(ctx, x0 + 4, y0 + 4, SIDE - 6, H - 8, 5, 0x24FFFFFF);
+        // sidebar
+        rr(ctx, x0 + 6, y0 + 6, SIDE - 8, H - 12, 8, SIDEBAR);
+        outline(ctx, x0 + 6, y0 + 6, SIDE - 8, H - 12, 8, 0x16FFFFFF);
 
         // logo + title
-        rr(ctx, x0 + 11, y0 + 11, 15, 15, 4, ACCENT);
-        ctx.fillGradient(x0 + 12, y0 + 12, x0 + 25, y0 + 19, a(0x55FFFFFF), a(0x00FFFFFF));
-        outline(ctx, x0 + 11, y0 + 11, 15, 15, 4, 0x66FFFFFF);
-        text(ctx, "A", x0 + 16, y0 + 15, TEXT, true);
-        text(ctx, "AnySMP", x0 + 31, y0 + 14, TEXT, true);
+        rr(ctx, x0 + 14, y0 + 14, 18, 18, 6, ACCENT);
+        ctx.fillGradient(x0 + 15, y0 + 15, x0 + 31, y0 + 24, a(0x55FFFFFF), a(0x00FFFFFF));
+        outline(ctx, x0 + 14, y0 + 14, 18, 18, 6, 0x55FFFFFF);
+        text(ctx, "A", x0 + 20, y0 + 19, TEXT, true);
+        text(ctx, "AnySMP", x0 + 38, y0 + 19, TEXT, true);
 
-        int sy = y0 + 38;
+        int sy = y0 + 42;
         for (Category cat : Category.values()) {
             boolean sel = cat == category && settingsOf == null;
-            if (sel) { rr(ctx, x0 + 7, sy, SIDE - 14, 18, 4, PILL); outline(ctx, x0 + 7, sy, SIDE - 14, 18, 4, 0x55B4A0FF); ctx.fill(x0 + 8, sy + 4, x0 + 10, sy + 14, a(BAR)); }
-            ctx.drawItem(new ItemStack(CAT_ICON.get(cat)), x0 + 12, sy + 1);
-            text(ctx, cat.label, x0 + 32, sy + 5, sel ? TEXT : 0xFFB9BECC, sel);
+            boolean navHover = !sel && mx >= x0 + 8 && mx < x0 + SIDE - 4 && my >= sy && my < sy + NAV_H - 2;
+            if (sel) { rr(ctx, x0 + 10, sy, SIDE - 16, NAV_H - 3, 7, PILL); outline(ctx, x0 + 10, sy, SIDE - 16, NAV_H - 3, 7, 0x55818CF8); }
+            else if (navHover) rr(ctx, x0 + 10, sy, SIDE - 16, NAV_H - 3, 7, 0x12FFFFFF);
+            ctx.drawItem(new ItemStack(CAT_ICON.get(cat)), x0 + 15, sy + 2);
+            text(ctx, cat.label, x0 + 36, sy + 7, sel ? TEXT : 0xFFB4BACB, sel);
             int n = cat == Category.HOME ? 0 : FeatureRegistry.in(cat).size();
             if (n > 0) {
-                String ns = String.valueOf(n); int bw = tw(ns, false) + 8;
-                rr(ctx, x0 + SIDE - 12 - bw, sy + 4, bw, 11, 5, BADGE);
-                text(ctx, ns, x0 + SIDE - 12 - bw + 4, sy + 6, BADGE_TEXT, false);
+                String ns = String.valueOf(n); int bw = tw(ns, false) + 9;
+                rr(ctx, x0 + SIDE - 14 - bw, sy + 5, bw, 12, 6, sel ? 0x40FFFFFF : BADGE);
+                text(ctx, ns, x0 + SIDE - 14 - bw + 4, sy + 7, BADGE_TEXT, false);
             }
-            sy += 20;
+            sy += NAV_H;
         }
-        for (String locked : new String[]{"Bosses", "Structures"}) { text(ctx, locked, x0 + 32, sy + 5, 0xFF6A7084, false); sy += 20; }
+        for (String locked : new String[]{"Bosses", "Structures"}) { text(ctx, locked, x0 + 36, sy + 7, 0xFF626A80, false); sy += NAV_H; }
 
         // header
         List<Feature> list = visible();
         String title = settingsOf != null ? settingsOf.name() : !query.isBlank() ? "Search: " + query : category.label;
-        text(ctx, title, x0 + SIDE + 12, y0 + 8, TEXT, true);
+        text(ctx, title, x0 + SIDE + 12, y0 + 11, TEXT, true);
         if (settingsOf == null) {
             int total = FeatureRegistry.ALL.size(), on = (int) FeatureRegistry.ALL.stream().filter(this::enabled).count();
             String sub = !query.isBlank() ? list.size() + " features match"
                     : category == Category.HOME ? "Any SMP Essentials " + "0.1.0" + " · " + on + " of " + total + " features on"
                     : list.size() + " features, " + list.stream().filter(this::enabled).count() + " switched on";
-            text(ctx, sub, x0 + SIDE + 12, y0 + 22, MUTED, false);
+            text(ctx, sub, x0 + SIDE + 12, y0 + 24, MUTED, false);
         }
-        text(ctx, "↻", x0 + W - 34, y0 + 9, MUTED, false);
-        text(ctx, "✕", x0 + W - 18, y0 + 9, MUTED, false);
-        rr(ctx, x0 + SIDE + 10, y0 + 36, W - SIDE - 22, 18, 5, SEARCH);
-        outline(ctx, x0 + SIDE + 10, y0 + 36, W - SIDE - 22, 18, 5, 0x38FFFFFF);
-        text(ctx, "⌕", x0 + SIDE + 18, y0 + 40, MUTED, false);
+        boolean overClose = mx >= x0 + W - 26 && mx < x0 + W - 10 && my >= y0 + 8 && my < y0 + 24;
+        boolean overRefresh = mx >= x0 + W - 44 && mx < x0 + W - 28 && my >= y0 + 8 && my < y0 + 24;
+        rr(ctx, x0 + W - 44, y0 + 8, 16, 16, 8, overRefresh ? 0x28FFFFFF : 0x10FFFFFF);
+        rr(ctx, x0 + W - 26, y0 + 8, 16, 16, 8, overClose ? 0x90EF4444 : 0x10FFFFFF);
+        text(ctx, "↻", x0 + W - 40, y0 + 12, overRefresh ? TEXT : MUTED, false);
+        text(ctx, "✕", x0 + W - 22, y0 + 12, overClose ? TEXT : MUTED, false);
+        rr(ctx, x0 + SIDE + 10, y0 + 38, W - SIDE - 22, 20, 10, SEARCH);
+        outline(ctx, x0 + SIDE + 10, y0 + 38, W - SIDE - 22, 20, 10, search != null && search.isFocused() ? 0x90818CF8 : SEARCH_BORDER);
+        text(ctx, "⌕", x0 + SIDE + 20, y0 + 44, MUTED, false);
 
         Feature hover = null; int hoverY = 0;
         int rx = x0 + SIDE + 10, rw = W - SIDE - 22;
@@ -263,30 +271,33 @@ public class AnySmpScreen extends Screen {
                 int ry = rowsTop + i * ROW_H;
                 boolean over = mx >= rx && mx < rx + rw && my >= ry && my < ry + ROW_H;
                 if (over) { hover = f; hoverY = ry; }
-                iconRow(ctx, rx, ry, rw - 70, iconFor(f), f.name(), f.description(), over);
-                text(ctx, ClientPrefs.isFavorite(f.id()) ? "★" : "☆", rx + rw - 62, ry + 6, ClientPrefs.isFavorite(f.id()) ? 0xFFFFC53D : MUTED, false);
-                if (!f.settings().isEmpty()) text(ctx, "⚙", rx + rw - 46, ry + 6, MUTED, false);
+                iconRow(ctx, rx, ry, rw - 74, iconFor(f), f.name(), f.description(), over);
+                text(ctx, ClientPrefs.isFavorite(f.id()) ? "★" : "☆", rx + rw - 64, ry + 8, ClientPrefs.isFavorite(f.id()) ? 0xFFFFC53D : MUTED, false);
+                if (!f.settings().isEmpty()) text(ctx, "⚙", rx + rw - 48, ry + 8, MUTED, false);
                 float target = enabled(f) ? 1f : 0f;
                 float k = knob.merge(f.id(), target, (cur, tgt) -> cur + (tgt - cur) * 0.35f);
-                rr(ctx, rx + rw - 30, ry + 5, 24, 11, 5, lerp(OFF, ACCENT_LIGHT, k));
-                outline(ctx, rx + rw - 30, ry + 5, 24, 11, 5, 0x30FFFFFF);
-                int kx = rx + rw - 29 + Math.round(k * 13);
-                rr(ctx, kx, ry + 6, 9, 9, 4, 0xFFFFFFFF);
+                rr(ctx, rx + rw - 34, ry + 5, 28, 14, 7, lerp(OFF, ACCENT, k));
+                outline(ctx, rx + rw - 34, ry + 5, 28, 14, 7, 0x30FFFFFF);
+                int kx = rx + rw - 32 + Math.round(k * 14);
+                rr(ctx, kx, ry + 7, 10, 10, 5, 0xFFFFFFFF);
             }
         }
 
         // footer
-        int fy = y0 + H - FOOT + 5;
+        int fy = y0 + H - FOOT + 6;
         if (settingsOf == null) {
             int fx = x0 + SIDE + 12;
             for (Filter fl : Filter.values()) {
-                int w = tw(fl.label, false) + 12;
-                if (fl == filter) { rr(ctx, fx, fy - 3, w, 14, 5, 0xCC7C5CFF); outline(ctx, fx, fy - 3, w, 14, 5, 0x55FFFFFF); }
-                text(ctx, fl.label, fx + 6, fy, fl == filter ? TEXT : MUTED, false);
-                fx += w + 3;
+                int w = tw(fl.label, false) + 14;
+                if (fl == filter) { rr(ctx, fx, fy - 4, w, 16, 8, 0xCC6366F1); outline(ctx, fx, fy - 4, w, 16, 8, 0x55FFFFFF); }
+                else if (mx >= fx && mx < fx + w && my >= fy - 4 && my < fy + 12) rr(ctx, fx, fy - 4, w, 16, 8, 0x16FFFFFF);
+                text(ctx, fl.label, fx + 7, fy, fl == filter ? TEXT : MUTED, false);
+                fx += w + 4;
             }
-            String pg = "Page " + (page + 1) + " of " + pages(list.size());
-            text(ctx, pg, x0 + W - 14 - tw(pg, false), fy, MUTED, false);
+            String pg = (page + 1) + " / " + pages(list.size());
+            rr(ctx, prevX(), fy - 4, 16, 16, 8, 0x12FFFFFF); text(ctx, "‹", prevX() + 5, fy, MUTED, true);
+            rr(ctx, nextX(), fy - 4, 16, 16, 8, 0x12FFFFFF); text(ctx, "›", nextX() + 5, fy, MUTED, true);
+            text(ctx, pg, prevX() - 8 - tw(pg, false), fy, MUTED, false);
         }
 
         super.render(ctx, mx, my, delta);
@@ -296,8 +307,8 @@ public class AnySmpScreen extends Screen {
             String body = fit(hover.description(), 220, false);
             int tw = Math.max(Math.max(tw(hover.name(), true), tw(tip, false)), tw(body, false)) + 12;
             int tx = Math.min(mx + 8, width - tw - 2), ty = Math.min(hoverY + ROW_H, height - 46);
-            rr(ctx, tx, ty, tw, 36, 4, TOOLTIP_BG);
-            outline(ctx, tx, ty, tw, 36, 4, TOOLTIP_EDGE);
+            rr(ctx, tx, ty, tw, 36, 6, TOOLTIP_BG);
+            outline(ctx, tx, ty, tw, 36, 6, TOOLTIP_EDGE);
             ctx.fill(tx + 4, ty, tx + tw - 4, ty + 1, a(0x66FFFFFF));
             text(ctx, hover.name(), tx + 6, ty + 4, TEXT, true);
             text(ctx, body, tx + 6, ty + 14, 0xFFB9BECC, false);
@@ -308,18 +319,22 @@ public class AnySmpScreen extends Screen {
     private void renderSettings(DrawContext ctx) {
         int x = x0 + SIDE + 12, w = W - SIDE - 24, y = listTop();
         text(ctx, fit(settingsOf.description(), w, false), x, y - 2, MUTED, false);
-        y += 12;
+        y += 14;
         for (Setting s : settingsOf.settings()) {
             double v = settingValue(settingsOf, s);
-            rr(ctx, x, y, 14, 16, 3, TILE); text(ctx, "▼", x + 3, y + 4, MUTED, false);
-            rr(ctx, x + w - 14, y, 14, 16, 3, TILE); text(ctx, "▲", x + w - 11, y + 4, MUTED, false);
-            int tx0 = x + 18, tx1 = x + w - 18;
-            rr(ctx, tx0, y, tx1 - tx0, 16, 3, SEARCH);
-            int kx = tx0 + (int) ((v - s.min()) / (s.max() - s.min()) * (tx1 - tx0 - 4));
-            rr(ctx, kx, y, 4, 16, 2, ACCENT_LIGHT);
-            String label = s.label() + ": " + fmt(v) + s.unit();
-            text(ctx, label, (tx0 + tx1) / 2 - tw(label, true) / 2, y + 4, TEXT, true);
-            y += 21;
+            String val = fmt(v) + s.unit();
+            text(ctx, fit(s.label(), w - tw(val, true) - 12, true), x, y, TEXT, true);
+            text(ctx, val, x + w - tw(val, true), y, VALUE, true);
+            int ty = y + 12;
+            rr(ctx, x, ty, 14, 14, 7, TILE); text(ctx, "-", x + 5, ty + 3, MUTED, true);
+            rr(ctx, x + w - 14, ty, 14, 14, 7, TILE); text(ctx, "+", x + w - 10, ty + 3, MUTED, true);
+            int tx0 = x + 20, tx1 = x + w - 20;
+            rr(ctx, tx0, ty + 5, tx1 - tx0, 4, 2, 0x2CFFFFFF);
+            int kx = tx0 + (int) ((v - s.min()) / (s.max() - s.min()) * (tx1 - tx0));
+            if (kx > tx0) rr(ctx, tx0, ty + 5, kx - tx0, 4, 2, ACCENT);
+            rr(ctx, kx - 5, ty + 2, 10, 10, 5, 0xFFFFFFFF);
+            outline(ctx, kx - 5, ty + 2, 10, 10, 5, 0x40818CF8);
+            y += SET_H;
         }
         int by = y0 + H - FOOT - 2;
         button(ctx, x, by, 96, "Reset to default", MUTED, OFF);
@@ -327,8 +342,8 @@ public class AnySmpScreen extends Screen {
         button(ctx, x + w - 122, by, 52, "Back", MUTED, OFF);
     }
     private void button(DrawContext ctx, int x, int y, int w, String label, int fg, int bg) {
-        rr(ctx, x, y, w, 16, 4, bg);
-        outline(ctx, x, y, w, 16, 4, 0x40FFFFFF);
+        rr(ctx, x, y, w, 16, 8, bg);
+        outline(ctx, x, y, w, 16, 8, 0x40FFFFFF);
         text(ctx, label, x + w / 2 - tw(label, true) / 2, y + 4, fg, true);
     }
 
@@ -339,15 +354,15 @@ public class AnySmpScreen extends Screen {
         double mx = click.x(), my = click.y();
         if (click.button() != 0 || mx < x0 || mx > x0 + W || my < y0 || my > y0 + H) return false;
 
-        if (my >= y0 + 4 && my < y0 + 20) {
-            if (mx >= x0 + W - 22) { close(); return true; }
-            if (mx >= x0 + W - 40 && mx < x0 + W - 24) {
+        if (my >= y0 + 8 && my < y0 + 24) {
+            if (mx >= x0 + W - 26 && mx < x0 + W - 10) { close(); return true; }
+            if (mx >= x0 + W - 44 && mx < x0 + W - 28) {
                 if (ClientPlayNetworking.canSend(Payloads.HandshakeC2S.ID)) ClientPlayNetworking.send(new Payloads.HandshakeC2S(Protocol.VERSION));
                 return true;
             }
         }
         if (mx < x0 + SIDE) {
-            int idx = (int) ((my - (y0 + 38)) / 20);
+            int idx = (int) ((my - (y0 + 42)) / NAV_H);
             if (idx >= 0 && idx < Category.values().length) { category = Category.values()[idx]; settingsOf = null; page = 0; search.setText(""); query = ""; }
             return true;
         }
@@ -358,11 +373,12 @@ public class AnySmpScreen extends Screen {
         if (my >= y0 + H - FOOT) {
             int fx = x0 + SIDE + 12;
             for (Filter fl : Filter.values()) {
-                int w = tw(fl.label, false) + 12;
+                int w = tw(fl.label, false) + 14;
                 if (mx >= fx && mx < fx + w) { filter = fl; page = 0; return true; }
-                fx += w + 3;
+                fx += w + 4;
             }
-            if (mx > x0 + W - 90) page = (mx < x0 + W - 55) ? Math.max(0, page - 1) : Math.min(pages(list.size()) - 1, page + 1);
+            if (mx >= prevX() && mx < prevX() + 16) page = Math.max(0, page - 1);
+            else if (mx >= nextX() && mx < nextX() + 16) page = Math.min(pages(list.size()) - 1, page + 1);
             return true;
         }
         int rx = x0 + SIDE + 10, rw = W - SIDE - 22;
@@ -371,22 +387,22 @@ public class AnySmpScreen extends Screen {
         int idx = page * perPage() + i;
         if (my >= rowsTop && idx < list.size()) {
             Feature f = list.get(idx);
-            if (mx >= rx + rw - 32) { send("features." + f.id(), String.valueOf(!enabled(f))); return true; }
-            if (mx >= rx + rw - 64 && mx < rx + rw - 50) { ClientPrefs.toggleFavorite(f.id()); return true; }
+            if (mx >= rx + rw - 36) { send("features." + f.id(), String.valueOf(!enabled(f))); return true; }
+            if (mx >= rx + rw - 66 && mx < rx + rw - 52) { ClientPrefs.toggleFavorite(f.id()); return true; }
             if (!f.settings().isEmpty()) { settingsOf = f; pending.clear(); } else send("features." + f.id(), String.valueOf(!enabled(f)));
         }
         return true;
     }
 
     private boolean clickSettings(double mx, double my) {
-        int x = x0 + SIDE + 12, w = W - SIDE - 24, y = listTop() + 12;
+        int x = x0 + SIDE + 12, w = W - SIDE - 24, y = listTop() + 14;
         for (Setting s : settingsOf.settings()) {
-            if (my >= y && my < y + 16) {
+            if (my >= y + 10 && my < y + 28) {
                 if (mx >= x && mx < x + 14) { step(s, -1); return true; }
                 if (mx >= x + w - 14) { step(s, +1); return true; }
-                if (mx >= x + 18 && mx < x + w - 18) { dragging = s.key(); setFromMouse(s, mx); return true; }
+                if (mx >= x + 20 && mx < x + w - 20) { dragging = s.key(); setFromMouse(s, mx); return true; }
             }
-            y += 21;
+            y += SET_H;
         }
         int by = y0 + H - FOOT - 2;
         if (my >= by && my < by + 16) {
@@ -405,7 +421,7 @@ public class AnySmpScreen extends Screen {
         pending.put(settingsOf.id() + "." + s.key(), Math.max(s.min(), Math.min(s.max(), Math.round(v / s.step()) * s.step())));
     }
     private void setFromMouse(Setting s, double mx) {
-        int tx0 = x0 + SIDE + 12 + 18, tx1 = x0 + W - 12 - 18;
+        int tx0 = x0 + SIDE + 12 + 20, tx1 = x0 + W - 12 - 20;
         double f = Math.max(0, Math.min(1, (mx - tx0) / (double) (tx1 - tx0)));
         double v = s.min() + f * (s.max() - s.min());
         pending.put(settingsOf.id() + "." + s.key(), Math.max(s.min(), Math.min(s.max(), Math.round(v / s.step()) * s.step())));
