@@ -1740,12 +1740,10 @@ public final class BotManager {
         // burning or standing in lava: pour water on yourself
         if (hasWater && b.water == null && b.safeCd <= 0 && (bot.isOnFire() || bot.isInLava()) && !bot.isTouchingWater()) {
             BlockPos at = bot.getBlockPos();
-            BlockState st = w.getBlockState(at);
-            if (bot.isInLava() || st.getCollisionShape(w, at).isEmpty()) {
+            if (canPour(w, at)) {
                 b.safeCd = 60;
                 act(s, b, "hotbar " + WATER);
-                w.setBlockState(at, Blocks.WATER.getDefaultState());
-                b.water = at.toImmutable(); b.waterWorld = w; b.waterTicks = 40;
+                pourWater(b, w, at, 40);
                 bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
                 later(8, () -> { Bot again = BOTS.get(b.name); if (again != null) act(s, again, "hotbar " + WEAPON); });
             }
@@ -1763,14 +1761,13 @@ public final class BotManager {
         BlockPos ground = hit.getBlockPos();
         if (!w.getFluidState(ground).isEmpty()) return false; // it lands in water already (or lava: nothing to do about that)
         double dist = from.y - hit.getPos().y;
-        if (fallen + dist <= 3.5) return false;              // it would not hurt
+        if (fallen + dist <= 8) return false;                // a small drop or knockback: just take it
         smoothLook(bot, new Vec3d(bot.getX(), bot.getY() - 5, bot.getZ()), 70f); // eyes down
         if (dist > 3.2) return true;                          // wait for the right moment, like a real MLG
         BlockPos at = ground.up();
-        if (!w.getBlockState(at).getCollisionShape(w, at).isEmpty()) return true;
+        if (!canPour(w, at)) return true;
         act(s, b, "hotbar " + WATER);
-        w.setBlockState(at, Blocks.WATER.getDefaultState());
-        b.water = at.toImmutable(); b.waterWorld = w; b.waterTicks = 40;
+        pourWater(b, w, at, 40);
         bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
         later(10, () -> { Bot again = BOTS.get(b.name); if (again != null) act(s, again, "hotbar " + WEAPON); });
         return true;
@@ -1845,11 +1842,11 @@ public final class BotManager {
             b.moving = false;
             Vec3d down = new Vec3d(bot.getX(), bot.getY() - 2, bot.getZ());
             b.lookGoal = down; b.lookSpeed = 50f;
-            step(b, react(), () -> act(s, b, "hotbar " + WATER));
-            step(b, turnTicks(bot, down, 50f) + 2, () -> {
+            boolean bucket = canPour(w, at) && b.water == null;
+            step(b, react(), () -> act(s, b, "hotbar " + (bucket ? WATER : WEAPON)));
+            step(b, turnTicks(bot, down, 50f) + (bucket ? 2 : 8), () -> {
                 if (!w.getBlockState(at).isOf(Blocks.COBWEB)) return;
-                b.water = at; b.waterWorld = w; b.waterTicks = 20;
-                w.setBlockState(at, Blocks.WATER.getDefaultState());
+                if (!bucket || !pourWater(b, w, at, 20)) w.breakBlock(at, false); // cut with the sword
                 bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
             });
             step(b, 4, () -> act(s, b, "hotbar " + WEAPON));
@@ -1969,7 +1966,7 @@ public final class BotManager {
         return true;
     }
 
-    /** Inside the shelter: golden apple or healing potion until it is healthy again, then water to get out. */
+    /** Inside the shelter: golden apple or healing potion until it is healthy again, then it cuts its way out. */
     private static boolean shelterTick(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w) {
         BlockPos feet = b.shelterAt;
         // a web is gone (never placed, broken, or washed away) or it was pushed out: back to fighting
@@ -1979,20 +1976,18 @@ public final class BotManager {
         }
         boolean canHeal = hasApple(bot) || b.heals > 0;
         if (--b.shelter <= 0 || bot.getHealth() >= 16 || !canHeal) {
-            b.shelter = 1; // stays "inside" until the water is down
+            b.shelter = 1; // stays "inside" until the webs are cut
             Vec3d down = new Vec3d(bot.getX(), bot.getY() - 1, bot.getZ());
             b.lookGoal = down; b.lookSpeed = 50f;
-            step(b, react(), () -> act(s, b, "hotbar " + WATER));
-            step(b, turnTicks(bot, down, 50f) + 2, () -> {
-                removeWater(b);
-                b.water = feet.up(); b.waterWorld = w; b.waterTicks = 20;
-                w.setBlockState(feet.up(), Blocks.WATER.getDefaultState());
+            step(b, react(), () -> act(s, b, "hotbar " + WEAPON));
+            step(b, turnTicks(bot, down, 50f) + 6, () -> {
+                if (isWeb(w, feet.up())) w.breakBlock(feet.up(), false);
                 bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
             });
             step(b, 8, () -> {
-                if (isWeb(w, feet)) w.setBlockState(feet, Blocks.AIR.getDefaultState());
+                if (isWeb(w, feet)) w.breakBlock(feet, false);
+                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
                 b.shelter = 0; b.shelterAt = null; b.shelterCd = 400;
-                act(s, b, "hotbar " + WEAPON);
             });
             return true;
         }
@@ -2093,9 +2088,8 @@ public final class BotManager {
     /** The target is hiding in a cobweb: one bucket of the water taken from them washes it away. */
     private static boolean useStolenWater(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w, ServerPlayerEntity target) {
         if (b.stolenWater <= 0 || b.drainCd > 0 || b.water != null) return false;
-        BlockPos head = target.getBlockPos().up(), feet = target.getBlockPos();
-        BlockPos web = isWeb(w, head) ? head : isWeb(w, feet) ? feet : null;
-        if (web == null || bot.getEyePos().squaredDistanceTo(Vec3d.ofCenter(web)) > 4.5 * 4.5) return false;
+        BlockPos web = target.getBlockPos();
+        if (!isWeb(w, web) || !canPour(w, web) || bot.getEyePos().squaredDistanceTo(Vec3d.ofCenter(web)) > 4.5 * 4.5) return false;
         final BlockPos at = web.toImmutable();
         act(s, b, "stop");
         b.moving = false;
@@ -2105,10 +2099,7 @@ public final class BotManager {
         b.lookGoal = c; b.lookSpeed = 55f;
         step(b, react(), () -> act(s, b, "hotbar " + WATER));
         step(b, turnTicks(bot, c, 55f) + 1, () -> {
-            if (!isWeb(w, at) || b.water != null) return;
-            b.water = at; b.waterWorld = w; b.waterTicks = 12; // picked up again shortly after
-            w.setBlockState(at, Blocks.WATER.getDefaultState());
-            w.playSound(null, at, net.minecraft.sound.SoundEvents.ITEM_BUCKET_EMPTY, net.minecraft.sound.SoundCategory.BLOCKS, 1f, 1f);
+            if (!isWeb(w, at) || !pourWater(b, w, at, 12)) return; // picked up again shortly after
             b.stolenWater--;
             bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
         });
@@ -3317,6 +3308,27 @@ public final class BotManager {
 
     private static void tickWater(Bot b) {
         if (b.water != null && --b.waterTicks <= 0) removeWater(b);
+    }
+
+    /**
+     * The only way a bot empties a bucket on itself or on an enemy: on top of solid ground, never in mid-air, never next to other
+     * water (two sources side by side would stay for good), and only one at a time so it is always picked up again.
+     */
+    private static boolean pourWater(Bot b, ServerWorld w, BlockPos pos, int ticks) {
+        if (b.water != null || !canPour(w, pos)) return false;
+        w.setBlockState(pos, Blocks.WATER.getDefaultState());
+        b.water = pos.toImmutable(); b.waterWorld = w; b.waterTicks = ticks;
+        w.playSound(null, pos, net.minecraft.sound.SoundEvents.ITEM_BUCKET_EMPTY, net.minecraft.sound.SoundCategory.BLOCKS, 1f, 1f);
+        return true;
+    }
+
+    private static boolean canPour(ServerWorld w, BlockPos pos) {
+        if (!w.getBlockState(pos).getCollisionShape(w, pos).isEmpty()) return false;
+        BlockPos below = pos.down();
+        if (w.getBlockState(below).getCollisionShape(w, below).isEmpty()) return false; // nothing under it: that is water in the air
+        for (BlockPos n : new BlockPos[]{pos, pos.north(), pos.south(), pos.east(), pos.west()})
+            if (w.getFluidState(n).isIn(net.minecraft.registry.tag.FluidTags.WATER)) return false;
+        return true;
     }
 
     private static void removeWater(Bot b) {

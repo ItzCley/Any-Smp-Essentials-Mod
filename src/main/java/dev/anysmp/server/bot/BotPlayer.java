@@ -464,7 +464,8 @@ public final class BotPlayer extends ServerPlayerEntity {
         ServerWorld world = (ServerWorld) getEntityWorld();
         Hand hand = Hand.MAIN_HAND;
         ItemStack stack = getStackInHand(hand);
-        if (stack.isEmpty()) return false;
+        // holding right click with a bucket in hand would dump water wherever it looks: buckets are only emptied by BotManager
+        if (stack.isEmpty() || stack.getItem() instanceof net.minecraft.item.BucketItem) return false;
         HitResult hit = raycast(4.5, 1f, false);
         if (hit instanceof BlockHitResult block && hit.getType() == HitResult.Type.BLOCK) {
             ActionResult r = interactionManager.interactBlock(this, world, stack, hand, block);
@@ -497,7 +498,18 @@ public final class BotPlayer extends ServerPlayerEntity {
         return false;
     }
 
+    /** Sword, axe, mace or spear: the only things a bot may hit with. */
+    private static boolean isWeapon(ItemStack stack) {
+        if (stack.isOf(Items.MACE)) return true;
+        String id = net.minecraft.registry.Registries.ITEM.getId(stack.getItem()).getPath();
+        return id.endsWith("_sword") || id.endsWith("_axe") || id.endsWith("_spear");
+    }
+
     private boolean attackOnce(boolean crit) {
+        if (!isWeapon(getMainHandStack())) { // still holding an apple, bucket, pearl...: get the sword out instead of punching
+            if (!isUsingItem()) getInventory().setSelectedSlot(0);
+            return false;
+        }
         Vec3d eye = getEyePos();
         Vec3d look = getRotationVec(1f);
         double reach = Math.min(MAX_REACH, getEntityInteractionRange());
