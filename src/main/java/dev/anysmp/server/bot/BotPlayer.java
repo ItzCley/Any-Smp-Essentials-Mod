@@ -3,9 +3,11 @@ package dev.anysmp.server.bot;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.common.SyncedClientOptions;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ConnectedClientData;
@@ -48,6 +50,10 @@ public final class BotPlayer extends ServerPlayerEntity {
     private Vec3d pendingKnockback;
     /** Edge guard: a bot sneaks and stops at the edge of a drop of 4+ blocks, lava or the void. BotManager turns it off while flying. */
     public volatile boolean edgeSafe = true;
+    /** Where its eyes were over the last ticks. A player's screen draws a bot about 3 ticks behind the server. */
+    private final ArrayDeque<Vec3d> eyeTrail = new ArrayDeque<>();
+    private static final int SEEN_LAG = 3;
+    private static final double MAX_REACH = 3.0;
 
     /** True when the block column at (x, z) is no safe place to step: 3+ blocks of air below, lava, fire, magma, a cactus or the void. */
     private boolean dangerousAt(ServerWorld w, double x, double z) {
@@ -390,10 +396,12 @@ public final class BotPlayer extends ServerPlayerEntity {
                 hopCd = 7 + random.nextInt(9);
             }
             closeDoors(world);
-            if (holdUse && !isUsingItem()) useItem();
+            if (holdUse && !isUsingItem()) startHolding();
             super.tick();
             playerTick();
             trackFall();
+            eyeTrail.addLast(getEyePos());
+            while (eyeTrail.size() > SEEN_LAG + 1) eyeTrail.removeFirst();
             if (world.getServer().getTicks() % 100 == 0) getHungerManager().setFoodLevel(20);
         } catch (NullPointerException ignored) {}
     }
@@ -425,7 +433,7 @@ public final class BotPlayer extends ServerPlayerEntity {
             case "unsneak" -> sneak = false;
             case "jump" -> { if (arg.equals("continuous")) holdJump = true; else jumpOnce = true; }
             case "use" -> {
-                if (arg.equals("continuous")) { holdUse = true; if (!isUsingItem()) useItem(); }
+                if (arg.equals("continuous")) { holdUse = true; if (!isUsingItem()) startHolding(); }
                 else useItem();
             }
             case "attack" -> attackOnce(arg.equals("crit"));
@@ -442,6 +450,14 @@ public final class BotPlayer extends ServerPlayerEntity {
     public boolean critReady() {
         return fallDistance > 0 && !isOnGround() && !isClimbing() && !isTouchingWater() && !hasVehicle()
             && getAttackCooldownProgress(0.5f) > 0.9f;
+    }
+
+    /** Starts holding right click. A shield in the offhand goes up unless the main hand holds food or a potion. */
+    private void startHolding() {
+        ItemStack off = getStackInHand(Hand.OFF_HAND);
+        if (off.isOf(Items.SHIELD) && !getMainHandStack().contains(DataComponentTypes.CONSUMABLE)) {
+            interactionManager.interactItem(this, (ServerWorld) getEntityWorld(), off, Hand.OFF_HAND);
+        } else useItem();
     }
 
     private boolean useItem() {
@@ -466,23 +482,45 @@ public final class BotPlayer extends ServerPlayerEntity {
         if (interactionManager.interactItem(this, (ServerWorld) getEntityWorld(), stack, Hand.MAIN_HAND).isAccepted()) swingHand(Hand.MAIN_HAND);
     }
 
+    /**
+     * True when a cobweb is on the line between two points. A real player's crosshair hits the cobweb first, so nobody can
+     * be hit through one (a cobweb has no collision box, which is why this has to be checked by hand).
+     */
+    public boolean webBetween(Vec3d from, Vec3d to) {
+        ServerWorld w = (ServerWorld) getEntityWorld();
+        Vec3d delta = to.subtract(from);
+        int steps = (int) Math.ceil(delta.length() / 0.05);
+        for (int i = 0; i <= steps; i++) {
+            Vec3d at = steps == 0 ? from : from.add(delta.multiply((double) i / steps));
+            if (w.getBlockState(BlockPos.ofFloored(at)).isOf(Blocks.COBWEB)) return true;
+        }
+        return false;
+    }
+
     private boolean attackOnce(boolean crit) {
         Vec3d eye = getEyePos();
         Vec3d look = getRotationVec(1f);
-        double reach = getEntityInteractionRange();
+        double reach = Math.min(MAX_REACH, getEntityInteractionRange());
+        Vec3d seen = eyeTrail.isEmpty() ? eye : eyeTrail.peekFirst(); // where the target still sees this bot
         Vec3d end = eye.add(look.multiply(reach));
         Box area = getBoundingBox().stretch(look.multiply(reach)).expand(1.0);
         Entity best = null;
         double bestDist = reach * reach;
         for (Entity e : getEntityWorld().getOtherEntities(this, area, en -> !en.isSpectator() && en.canHit())) {
             Box box = e.getBoundingBox().expand(e.getTargetingMargin());
-            double d;
-            if (box.contains(eye)) d = 0;
-            else {
+            Vec3d point = eye;
+            if (!box.contains(eye)) {
                 Optional<Vec3d> at = box.raycast(eye, end);
                 if (at.isEmpty()) continue;
-                d = eye.squaredDistanceTo(at.get());
+                point = at.get();
             }
+            if (webBetween(eye, point)) continue; // the crosshair would be on the cobweb
+            // in reach on the target's screen too, or a hit on the run looks like 4-5 blocks
+            double sx = seen.x - Math.max(box.minX, Math.min(seen.x, box.maxX));
+            double sy = seen.y - Math.max(box.minY, Math.min(seen.y, box.maxY));
+            double sz = seen.z - Math.max(box.minZ, Math.min(seen.z, box.maxZ));
+            if (sx * sx + sy * sy + sz * sz > reach * reach) continue;
+            double d = eye.squaredDistanceTo(point);
             if (d <= bestDist) { best = e; bestDist = d; }
         }
         if (best == null) { swingHand(Hand.MAIN_HAND); return false; }

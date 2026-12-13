@@ -3,13 +3,11 @@ package dev.anysmp.server.items;
 import dev.anysmp.server.AnySmpServer;
 import dev.anysmp.server.bot.BotManager;
 import dev.anysmp.net.Payloads;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.registry.tag.DamageTypeTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.stat.Stats;
@@ -35,20 +33,7 @@ public final class NullTotem {
 
     public static void register() {
         ServerTickEvents.END_SERVER_TICK.register(NullTotem::tick);
-        // carrying the Totem Of Null: a blow that would kill you leaves you on one heart instead, so it takes a second hit to finish you
-        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
-            if (!(entity instanceof ServerPlayerEntity p) || !has(p)) return true;
-            MinecraftServer srv = p.getEntityWorld().getServer();
-            if (srv == null || !AnySmpServer.CONFIG.isFeatureEnabled("unstable_smp")) return true;
-            if (source.isIn(DamageTypeTags.BYPASSES_INVULNERABILITY)) return true; // the void and /kill still kill
-            Integer last = LAST_SAVE.get(p.getUuid());
-            if (last != null && srv.getTicks() - last < SAVE_COOLDOWN_TICKS) return true; // already used just now: this is the second hit
-            LAST_SAVE.put(p.getUuid(), srv.getTicks());
-            p.setHealth(2.0f); // one heart
-            p.sendMessage(Text.literal("The Totem Of Null kept you alive. One more hit and you are done."), true);
-            return false;
-        });
-        ServerLifecycleEvents.SERVER_STOPPED.register(s -> { SEEN.clear(); LAST_SAVE.clear(); BUFF_USED.clear(); MEND_USED.clear(); TURTLE_USED.clear(); CALM_USED.clear(); FORMATION_USED.clear(); });
+        ServerLifecycleEvents.SERVER_STOPPED.register(s -> { SEEN.clear(); BUFF_USED.clear(); MEND_USED.clear(); TURTLE_USED.clear(); CALM_USED.clear(); FORMATION_USED.clear(); });
         ServerPlayNetworking.registerGlobalReceiver(Payloads.NullBuffC2S.ID, (payload, ctx) -> buff(ctx.player()));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.NullMendC2S.ID, (payload, ctx) -> mend(ctx.player()));
         ServerPlayNetworking.registerGlobalReceiver(Payloads.NullTurtleC2S.ID, (payload, ctx) -> turtle(ctx.player()));
@@ -56,9 +41,6 @@ public final class NullTotem {
         ServerPlayNetworking.registerGlobalReceiver(Payloads.NullFormationC2S.ID, (payload, ctx) -> formation(ctx.player()));
     }
 
-    /** A lethal blow is survived once; the next one within this long (20 s) is not. */
-    private static final int SAVE_COOLDOWN_TICKS = 400;
-    private static final Map<UUID, Integer> LAST_SAVE = new HashMap<>();
     private static final Map<UUID, Integer> CALM_USED = new HashMap<>();
     private static final Map<UUID, Integer> FORMATION_USED = new HashMap<>();
 
