@@ -88,6 +88,7 @@ public final class BotPlayer extends ServerPlayerEntity {
     // ---------- sprint-jumping and doors ----------
 
     private int hopCd = 10;
+    private float swayPhase;
 
     /** True when a drop or hazard lies d blocks ahead in the direction of the inputs (a sprint-jump travels about 4 blocks). */
     private boolean dropAhead(ServerWorld w, float fwd, float str, double d) {
@@ -309,6 +310,10 @@ public final class BotPlayer extends ServerPlayerEntity {
                 steering = steerAround(world);
                 if (steering) { fwdIn = detFwd; strIn = detStr + strafe; } // a wall ahead: walk around it
             } else detourDir = 0;
+            if (fwdIn > 0 && strafe == 0 && !steering && !sneak && isOnGround()) { // nobody walks a ruler-straight line: a slow, small sway
+                swayPhase += 0.07f + random.nextFloat() * 0.03f;
+                strIn += (float) Math.sin(swayPhase) * 0.16f;
+            }
             int edge = edgeState(world, fwdIn, strIn); // never walk or jump off a real drop: shift at the edge instead
             boolean shift = sneak || edge > 0;
             float v = shift ? 0.3f : 1f;

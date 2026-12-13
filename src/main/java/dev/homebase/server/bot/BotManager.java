@@ -94,7 +94,7 @@ public final class BotManager {
         int bridgeCd; // bridging over gaps
         // the herald after the horn stays as a companion: flies around the owner, watches fights, chats
         boolean companion, hornPending, restock; int restockCd, restockWait; Vec3d hornAt, hornDir; int cState, cTick, cFlyCd = 300, chatCd = 1200, chatLook, cTries; boolean cGoto; double cDir = 1;
-        double groundY = Double.NaN; int safeCd; boolean swimUp; // safety: where it last stood, cooldown, swimming up for air
+        int distract, fidgetSneak; double skill = 0.6 + Math.random() * 0.4, nerve = 0.75 + Math.random() * 0.5; /* each bot is a different player: skill (aim, reflexes) and nerve (when it heals) */ double groundY = Double.NaN; int safeCd; boolean swimUp; // safety: where it last stood, cooldown, swimming up for air
         Bot(String name, String owner, Type type) {
             this.name = name; this.owner = owner; this.type = type;
             this.totems = switch (type) { case NAKED -> 0; case STACKED -> 6; case HARD, SLAYER -> 3; case NULL, MAFIA -> 0; default -> 2; };
@@ -1197,6 +1197,16 @@ public final class BotManager {
 
     /** A bot with nothing to do looks around now and then. */
     private static void idleLook(ServerPlayerEntity bot, Bot b) {
+        MinecraftServer srv = ((ServerWorld) bot.getEntityWorld()).getServer();
+        if (b.fidgetSneak > 0 && --b.fidgetSneak == 0) act(srv, b, "unsneak"); // a quick crouch-tap, then up again
+        if (!b.moving && !b.guarding && !b.walking && b.fidgetSneak == 0 && bot.isOnGround() && !bot.isUsingItem() && b.script.isEmpty()) {
+            int r = RANDOM.nextInt(600); // a person standing around never stands perfectly still
+            if (r == 0) act(srv, b, "jump once");
+            else if (r == 1) { act(srv, b, "sneak"); b.fidgetSneak = 4 + RANDOM.nextInt(7); }
+            else if (r == 2) bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
+            else if (r == 3) bot.getInventory().setSelectedSlot(RANDOM.nextInt(9)); // scrolls the hotbar for no reason
+            else if (r == 4) b.glanceCd = 0; // looks somewhere else right now
+        }
         if (--b.glanceCd <= 0) {
             b.glance = new Vec3d(bot.getX() + RANDOM.nextInt(15) - 7, bot.getEyeY() + RANDOM.nextInt(5) - 2, bot.getZ() + RANDOM.nextInt(15) - 7);
             b.glanceCd = 30 + RANDOM.nextInt(90);
@@ -1909,7 +1919,7 @@ public final class BotManager {
         if (b.walking) { b.walking = false; b.wanderTo = null; act(s, b, "sprint"); } // back to running
         double dist = Math.sqrt(best);
         if (cannon(s, b, bot, w, target, dist)) return;
-        if (!target.getUuid().equals(b.lastTarget)) { b.lastTarget = target.getUuid(); b.reactWait = 3 + RANDOM.nextInt(5); } // takes a moment to lock on
+        if (!target.getUuid().equals(b.lastTarget)) { b.lastTarget = target.getUuid(); b.reactWait = (int) ((4 + RANDOM.nextInt(7)) / b.skill) + RANDOM.nextInt(4); } // takes a moment to lock on (longer for a weaker player)
         float health = bot.getHealth();
         boolean skilled = b.type == Type.MAFIA || b.type == Type.HARD || b.type == Type.SLAYER || b.type == Type.NULL || b.type == Type.STACKED;
         double hd = Math.hypot(target.getX() - bot.getX(), target.getZ() - bot.getZ()); // distance on the ground plane
@@ -1967,15 +1977,22 @@ public final class BotManager {
             return;
         }
 
+        // a flicker of attention elsewhere: half a second without aiming or swinging, now and then
+        if (b.distract > 0) { b.distract--; chase(s, b, above ? hd > 2.5 : dist > 2.6); return; }
+        if (dist < 8 && RANDOM.nextInt(450) == 0) b.distract = 4 + RANDOM.nextInt(8);
+        // low health: panic. Worse aim, jumpy, now and then a stumble
+        boolean panic = health <= 6;
+        if (panic && bot.isOnGround() && RANDOM.nextInt(20) == 0) act(s, b, "jump once");
         // turn toward the target over a few ticks instead of snapping, with a little error (none when he is overhead)
-        double miss = hd < 1.5 ? 0 : skilled ? 0.08 : 0.22;
+        double tSpeed = Math.hypot(target.getVelocity().x, target.getVelocity().z); // a running target is harder to track
+        double miss = (hd < 1.5 ? 0 : (skilled ? 0.16 : 0.3) + tSpeed * 1.4) * (1.7 - b.skill) * (panic ? 2.5 : 1.0);
         Vec3d want = new Vec3d(
             target.getX() + (RANDOM.nextDouble() - 0.5) * miss,
             target.getEyeY() - 0.25 + (RANDOM.nextDouble() - 0.5) * miss,
             target.getZ() + (RANDOM.nextDouble() - 0.5) * miss);
         b.aim = b.aim == null || b.aim.squaredDistanceTo(want) > 64 ? want
-            : b.aim.add(want.subtract(b.aim).multiply(skilled ? 0.7 : 0.45));
-        smoothLook(bot, b.aim, skilled ? 38f : 24f); // limited turn speed, like a mouse
+            : b.aim.add(want.subtract(b.aim).multiply((skilled ? 0.55 : 0.4) * (0.8 + 0.4 * b.skill)));
+        smoothLook(bot, b.aim, (skilled ? 30f : 20f) * (0.8f + 0.4f * (float) b.skill)); // limited turn speed, like a mouse
         // combo spacing: stay at the edge of reach instead of walking into the target
         // target in the air over us: do not run in circles under him, wait for him to come down
         chase(s, b, above ? hd > 2.5 : dist > 2.6);
@@ -2022,7 +2039,14 @@ public final class BotManager {
             swapHit(s, b, MACE);
             return;
         }
-        if (b.attackCd > 0) return;
+        if (b.attackCd > 0) {
+            // an impatient click: swings before the cooldown is back (a weak hit) now and then
+            if (b.attackCd <= 5 && dist <= reach && RANDOM.nextInt(45) == 0) {
+                act(s, b, "attack once");
+                b.attackCd = cooldown(b.type) + RANDOM.nextInt(4);
+            }
+            return;
+        }
 
         // critical hit: jump, stop sprinting, strike on the way down
         if (b.critWait > 0) {
@@ -2040,8 +2064,9 @@ public final class BotManager {
             b.critWait = 14;
             return;
         }
+        if (RANDOM.nextInt((int) ((skilled ? 12 : 6) * b.skill) + 1) == 0) { b.attackCd = 2 + RANDOM.nextInt(7); return; } // hesitates, swings a moment late
         act(s, b, "attack once");
-        b.attackCd = cooldown(b.type) + RANDOM.nextInt(skilled ? 2 : 5);
+        b.attackCd = cooldown(b.type) + RANDOM.nextInt(skilled ? 4 : 7);
         act(s, b, "unsprint"); // sprint reset for extra knockback on the next hit
         if (skilled && dist < 2.4 && RANDOM.nextBoolean()) act(s, b, "move backward"); // s-tap to keep spacing
         b.resprint = 2 + RANDOM.nextInt(2);
@@ -2932,17 +2957,18 @@ public final class BotManager {
     /** Healing and utility. Returns true if the bot spent this tick on an item. */
     private static boolean useSupplies(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w,
                                        ServerPlayerEntity target, double dist, float health) {
-        if (health <= 8 && b.windCd <= 0 && bot.isOnGround() && dist < 6) {
+        if (health <= 8 * b.nerve && b.windCd <= 0 && bot.isOnGround() && dist < 6) {
             windLaunch(s, b, bot);
             b.windCd = 160;
             return true;
         }
-        if (health <= 14 && b.appleCd <= 0 && hasApple(bot)) { // golden apple: back off, eat, go back to the weapon
+        if (health <= 14 * b.nerve && b.appleCd <= 0 && hasApple(bot)) { // golden apple: back off, eat, go back to the weapon
             eatApple(s, b, bot, target, dist);
             return true;
         }
         if (!pureNull(b) && dist > 14 && health > 8 && b.pearlCd <= 0 && !airborne(target)) { // never pearl at someone who is in the air
-            Vec3d aim = new Vec3d(target.getX(), target.getEyeY() + dist * 0.2, target.getZ());
+            double pe = dist * 0.04; // a thrown pearl is never aimed perfectly
+            Vec3d aim = new Vec3d(target.getX() + (RANDOM.nextDouble() - 0.5) * pe, target.getEyeY() + dist * 0.2 + (RANDOM.nextDouble() - 0.5) * pe, target.getZ() + (RANDOM.nextDouble() - 0.5) * pe);
             b.lookGoal = aim; b.lookSpeed = 36f;
             step(b, react(), () -> act(s, b, "hotbar " + PEARL));
             step(b, turnTicks(bot, aim, 36f) + 1, () -> act(s, b, "use once"));
