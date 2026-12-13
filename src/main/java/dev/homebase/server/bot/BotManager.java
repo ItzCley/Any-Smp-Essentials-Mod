@@ -374,7 +374,7 @@ public final class BotManager {
             Bot b = mine.get(i);
             b.formation = on;
             b.formBox = box;
-            b.formHalf = box ? Math.max(3.5, 0.25 * n + 2.0) : Math.max(4.5, n * 1.3 / (2 * Math.PI)); // half a side, or the ring's radius
+            b.formHalf = box ? Math.max(2.0, n * 0.2) : Math.max(2.5, n * 1.6 / (2 * Math.PI)); // half a side, or the ring's radius: tight around the owner, about 1.6 blocks between Nulls
             b.formAngle = box ? i / (double) n : i * (2 * Math.PI / n);
             if (!on && b.joined) { act(s, b, "stop"); b.guarding = false; b.moving = false; b.wanderTo = null; }
         }
@@ -1187,6 +1187,9 @@ public final class BotManager {
         float ny = overhead ? bot.getYaw()
             : bot.getYaw() + net.minecraft.util.math.MathHelper.clamp(net.minecraft.util.math.MathHelper.wrapDegrees(yaw - bot.getYaw()), -maxStep, maxStep);
         float np = bot.getPitch() + net.minecraft.util.math.MathHelper.clamp(pitch - bot.getPitch(), -maxStep * 0.6f, maxStep * 0.6f);
+        // a human hand is never perfectly still: a tiny tremor on the mouse (well under a degree)
+        ny += (RANDOM.nextFloat() - 0.5f) * 0.6f;
+        np += (RANDOM.nextFloat() - 0.5f) * 0.4f;
         bot.setYaw(ny);
         bot.setPitch(net.minecraft.util.math.MathHelper.clamp(np, -90f, 90f));
         bot.setHeadYaw(ny);
@@ -1342,8 +1345,9 @@ public final class BotManager {
     private static void formationTick(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerPlayerEntity owner) {
         Vec3d spot = b.formBox ? boxPoint(b.formAngle, b.formHalf) : new Vec3d(Math.cos(b.formAngle) * b.formHalf, 0, Math.sin(b.formAngle) * b.formHalf);
         Vec3d target = new Vec3d(owner.getX() + spot.x, owner.getY(), owner.getZ() + spot.z);
-        double d2 = bot.squaredDistanceTo(target);
-        if (d2 > 60 * 60) { // far behind (or in another place): appear at the spot instead of running for a minute
+        double ddx = target.x - bot.getX(), ddz = target.z - bot.getZ();
+        double d2 = ddx * ddx + ddz * ddz; // flat distance to the spot (height is handled by jumping)
+        if (d2 > 40 * 40 || Math.abs(owner.getY() - bot.getY()) > 8) { // far behind, or way above / below: appear at the spot instead of running around
             ServerWorld tw = (ServerWorld) owner.getEntityWorld();
             Vec3d g = groundSpot(tw, target.x, owner.getY(), target.z);
             if (g == null) g = new Vec3d(owner.getX(), owner.getY(), owner.getZ());
@@ -1351,11 +1355,13 @@ public final class BotManager {
             b.moving = false; b.guarding = false;
             return;
         }
-        if (d2 > 2.0) {
+        if (d2 > 0.8) {
             if (b.moving && bot.horizontalCollision && bot.isOnGround()) act(s, b, "jump once"); // a block or a step in the way
-            if (b.guarding) { act(s, b, "stop"); b.guarding = false; }
-            smoothLook(bot, new Vec3d(target.x, bot.getEyeY(), target.z), 20f);
+            if (b.guarding) { act(s, b, "stop"); b.guarding = false; b.moving = false; }
+            smoothLook(bot, new Vec3d(target.x, bot.getEyeY(), target.z), 25f);
             chase(s, b, true);
+            if (d2 < 9 && bot.isSprinting()) act(s, b, "unsprint");        // the last 3 blocks at a walk: no overshooting the spot
+            else if (d2 > 25 && !bot.isSprinting()) act(s, b, "sprint");
             hop(s, b, bot, d2 > 36);
             return;
         }
@@ -1700,22 +1706,14 @@ public final class BotManager {
     }
 
     /**
-     * Staying alive like a careful player: a water bucket clutch before a long fall, water on yourself when burning or in lava,
-     * swimming up when the air runs low. True while it is busy with that this tick. Not while flying with the elytra.
+     * Staying alive like a careful player: a water bucket clutch before a long fall, water on yourself when burning or in lava.
+     * (Swimming is in BotPlayer: a bot in water always holds jump.) True while it is busy with that this tick. Not while flying with the elytra.
      */
     private static boolean safetyTick(MinecraftServer s, Bot b, ServerPlayerEntity bot) {
         if (b.safeCd > 0) b.safeCd--;
         ServerWorld w = (ServerWorld) bot.getEntityWorld();
         if (b.flyTicks > 0 || b.cState != 0 || bot.isGliding() || bot.isSpectator() || bot.isCreative()) { b.groundY = Double.NaN; return false; }
         boolean hasWater = b.type != Type.NAKED && b.type != Type.MAFIA;
-
-        // running out of air: swim straight up and breathe
-        if (bot.isSubmergedIn(net.minecraft.registry.tag.FluidTags.WATER) && bot.getAir() < 120) {
-            if (!b.swimUp) { act(s, b, "jump continuous"); b.swimUp = true; }
-        } else if (b.swimUp) {
-            b.swimUp = false;
-            act(s, b, "stop"); b.moving = false; b.strafe = "";
-        }
 
         // burning or standing in lava: pour water on yourself
         if (hasWater && b.water == null && b.safeCd <= 0 && (bot.isOnFire() || bot.isInLava()) && !bot.isTouchingWater()) {
