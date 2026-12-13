@@ -1,4 +1,4 @@
-# Homebase Recreation: Feature Checklist
+# Any SMP Essentials: Feature Checklist
 
 Source: three reference videos (setup tutorial, promo trailer, gameplay demo), all 640x360.
 Status: `[ ]` not started, `[~]` partly done, `[x]` done. Confidence: **H** clearly seen, **M** seen but details unclear, **L** inferred.
@@ -25,7 +25,7 @@ Game modes are kept **separate**. Strength SMP and Unstable SMP share no mechani
 - [ ] Home entries: Menu Look, Add favorites, Look up (player trust list, cooldowns, mode state), Help, Reload
 - [ ] Kit editor ("Unstable SMP kit (close to save)") (M)
 - [ ] Animations/transitions (open/close, toggle, tooltip, page change) (L: timing unreadable at 640x360)
-- [ ] Notifications (chat-line style "Homebase: ..." messages) (M)
+- [ ] Notifications (chat-line style "Any SMP Essentials: ..." messages) (M)
 
 ## 2. Server-wide feature pages (World / Combat / Items / Players / Staff)   (M: counts unreadable)
 Combat: Combat Log (tag timer, logout kill, blocked commands), Attribute Swaps, Red Bumbling Ban, Branch Swap Ban
@@ -71,5 +71,5 @@ Bliss, Glitch, Infuse, Lifesteal ("more levels, more hearts"), Ranked SMP.
 - Stage 1-3 done (see section 0).
 - Stage 4 (GUI): panel, sidebar, search, rows, star/gear/toggle, filters, paging, tooltip, settings page (sliders, steppers, reset, save), favorites, open animation. Toggles write to server config; **gameplay behind them is stage 5+** (not implemented yet).
 - Stage 5 (partial): give/strike commands, nuke/stab/wither rods (cast + reel), grapple rod, native fighter bots (no Carpet). Not yet: Ender Pearl Orbital, Orbital Ally, Null Horn, Phantom Daggers, Ward Sword, Bow beam, Heart, Voodoo, Wild Sword, Strength scaling, Far Lands, Underworld.
-- Stage 5 (second pass): Strength rules, Ward Sword, Raycast Bow, Phantom Daggers, Wild Sword, Heart, Null Horn (approximation: Endermen named "The Null"), `/homebase tp farlands`.
+- Stage 5 (second pass): Strength rules, Ward Sword, Raycast Bow, Phantom Daggers, Wild Sword, Heart, Null Horn (approximation: Endermen named "The Null"), `/anysmp tp farlands`.
   Not built, nothing reliable found to copy: Voodoo, Ender Pearl Orbital, Orbital Ally. World generation (Far Lands, Underworld): use the Unstable Generation mod instead of a blind rewrite.

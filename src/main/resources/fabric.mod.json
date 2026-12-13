@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "id": "homebase",
+  "id": "anysmp",
   "version": "${version}",
-  "name": "Homebase Recreation",
+  "name": "Any SMP Essentials",
   "description": "Server-side mechanics with an owner-only GUI. Players do not need the mod on a dedicated server.",
   "environment": "*",
   "entrypoints": {
-    "main": ["dev.homebase.server.HomebaseServer"],
-    "client": ["dev.homebase.client.HomebaseClient"]
+    "main": ["dev.anysmp.server.AnySmpServer"],
+    "client": ["dev.anysmp.client.AnySmpClient"]
   },
   "depends": { "fabricloader": ">=0.16.0", "minecraft": "~1.21.11", "java": ">=21", "fabric-api": "*" }
 }

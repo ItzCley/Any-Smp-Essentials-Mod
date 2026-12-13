@@ -1,30 +1,31 @@
-# Homebase Recreation (Fabric 1.21.11)
+# Any SMP Essentials (Fabric 1.21.11)
 
+> Renamed from Homebase. Mod id `anysmp`, command `/anysmp` (the old `/homebase` still works), config folder `config/anysmp/` (the old `config/homebase/` is moved over automatically on first start).
 One mod, one jar. Works in singleplayer, on a LAN world and on a dedicated server.
 - Singleplayer / LAN: you are the owner automatically. Press **Right Shift** for the GUI.
-- Dedicated server: run `homebase owner add <name>` in the server console. Other players need nothing.
+- Dedicated server: run `anysmp owner add <name>` in the server console. Other players need nothing.
 
 ## Commands (owner or console)
 | Command | Effect |
 |---|---|
-| `/homebase give <nuke\|stab\|wither\|null_pearl_cannon\|railgun\|grapple\|all> [player]` | Gives the custom fishing rod(s). Strike rods are reusable, no cooldown |
-| `/homebase strike <nuke\|stab\|wither> [x y z]` | Instant strike at you or at coordinates |
-| `/homebase give <ward_sword\|phantom_daggers\|wild_sword\|beam_bow\|heart\|null_horn>` | Strength SMP / Null Horn items (`give all` gives everything) |
-| `/homebase strength set <player> <0-5>` | Set a player's Strength level |
-| `/homebase tp farlands` | Teleport to the original Far Lands coordinates (x=12,550,821) |
+| `/anysmp give <nuke\|stab\|wither\|null_pearl_cannon\|railgun\|grapple\|all> [player]` | Gives the custom fishing rod(s). Strike rods are reusable, no cooldown |
+| `/anysmp strike <nuke\|stab\|wither> [x y z]` | Instant strike at you or at coordinates |
+| `/anysmp give <ward_sword\|phantom_daggers\|wild_sword\|beam_bow\|heart\|null_horn>` | Strength SMP / Null Horn items (`give all` gives everything) |
+| `/anysmp strength set <player> <0-5>` | Set a player's Strength level |
+| `/anysmp tp farlands` | Teleport to the original Far Lands coordinates (x=12,550,821) |
 | `/bot spawn <fighter\|hard\|mace\|naked\|normal\|null\|redstoner\|slayer\|spear\|stacked>` | Spawns a bot |
 | `/bot follow\|attack\|shield\|jump\|walk\|run\|stop` | Orders all bots |
 | `/bot slayer attack` | Slayers go after everyone except their owner |
 | `/bot clear` | Removes all bots |
-| `/homebase owner add\|remove <player>` | Console only |
+| `/anysmp owner add\|remove <player>` | Console only |
 
 ## Rods (Unstable SMP style)
 Click once to cast, click again to reel in. Strike rods are reusable, no cooldown and the strike lands ~0.5s later at the hook.
 Nuke = the Orbital TNT Cannon pattern: 12 concentric, slightly twisted rings of TNT (about 500) dropped from 28 blocks up, all on the same tick so they detonate together. Stab = TNT column down to bedrock. Wither = wither skulls rain down.
 Grappling hook = reel in to be pulled to where the hook landed. Rods work while "Unstable SMP" is on in the GUI (default on).
 
-Build: `gradle build` (Java 21, Gradle 9.2+). Jar: `build/libs/homebase-*.jar` (not `-sources`).
-Checklist: docs/FEATURES.md. Config: `config/homebase/config.json`.
+Build: `gradle build` (Java 21, Gradle 9.2+). Jar: `build/libs/anysmp-*.jar` (not `-sources`).
+Checklist: docs/FEATURES.md. Config: `config/anysmp/config.json`.
 
 ## Strength SMP (toggle "Strength SMP" in the GUI)
 Start +1, range +0..+5, each level = +1 attack damage. Killed by a player: -1. Kill a player: +1.
@@ -41,14 +42,14 @@ Combat log, damage limits, damage multipliers, TNT minecart ban, item limits, AF
 ## Bots and The Totem Of Null
 - Every bot except the Null is hostile to its owner from the moment it spawns (`/bot follow` or `/bot stop` calms it down). Bots do not fight Nulls.
 - The Null never attacks its owner. Armor: netherite with flow trim (netherite) on every piece, with Curse of Vanishing. The horn's commander (the `_________`) wears the same set, but its chestplate has the quartz flow trim.
-- **The Totem Of Null** (`/homebase give totem_of_null`, Totem of Undying with Curse of Vanishing): while it is in your inventory, your Nulls act like tamed dogs: they follow you on foot and attack whoever hits you or whoever you hit (players and bots), and keep at it until that player is dead. When the totem pops, every Null on the server is sent to the void.
+- **The Totem Of Null** (`/anysmp give totem_of_null`, Totem of Undying with Curse of Vanishing): while it is in your inventory, your Nulls act like tamed dogs: they follow you on foot and attack whoever hits you or whoever you hit (players and bots), and keep at it until that player is dead. When the totem pops, every Null on the server is sent to the void.
 
 ## Null buff keybind (G)
 Hold **The Totem Of Null** in your main hand and press **G** (rebindable under Controls, "Null: pot me"). The nearest of your Nulls (within 16 blocks) throws one splash potion at you: **Strength II, Speed I, Fire Resistance I** for 3 minutes. 2 second cooldown. Needs "Unstable SMP" on; the mod must be on the client too (the key is sent over a mod packet).
 
 ## More Null keybinds and bot behaviour
 - **H**: the nearest of your Nulls (within 16 blocks) fully mends all your armor (10 second cooldown). Rebindable ("Null: mend my armor").
-- **Remove hearts**: `/homebase heart remove <player> [amount]` takes extra (Heart item) hearts away (default 1); `/homebase heart reset <player>` removes all of them.
+- **Remove hearts**: `/anysmp heart remove <player> [amount]` takes extra (Heart item) hearts away (default 1); `/anysmp heart reset <player>` removes all of them.
 - **Bot armor**: bot armor has Mending. When the worst piece drops under 35%: if a player is within 16 blocks the bot pearls away, then stands still and throws XP bottles until the armor is full. If a player comes within 8 blocks it stops and fights; if the armor is still low afterwards it pearls away and mends again.
 - **Self potions**: every bot throws splash potions on itself (healing at 5 hearts or less, Strength II whenever it runs out), the same way the Null pots its owner.
 - **Movement**: bots turn their head with a limited speed, circle-strafe with short pauses, sprint-jump when running at someone, and look around while idle.
