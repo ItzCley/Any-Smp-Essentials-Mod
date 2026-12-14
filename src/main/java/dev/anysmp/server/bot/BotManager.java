@@ -55,6 +55,9 @@ public final class BotManager {
         String strafe = "";
         int carts, cartCd, flyTicks, flyCd = 100;
         float lastHealth = 20;
+        boolean doomed; // the Totem Of Null popped while this Null was still joining: it goes into the void the moment it exists
+        boolean potter; // only some bots drink / throw potions on themselves (the weaker types more often); the rest never do
+        int xpLeft = 64; // experience bottles it can still pull out to mend its armour (never refilled)
         Vec3d aim;
         int stun, skinWait;
         boolean herald, guarding;
@@ -74,11 +77,7 @@ public final class BotManager {
         double orbit;           // a Null's angle around its owner
         Vec3d portal;           // centre of the portal this bot came out of
         int rank = 1, invis = 4, invisCd = 10;
-        boolean airGuard, guardSwapped;   // shield up because a player is above; guardSwapped = it replaced the totem
-        int airLinger;                    // ticks the shield stays up after the threat is over
-        int shelter, shelterCd;           // cobweb shelter: ticks left inside, cooldown
-        BlockPos shelterAt;               // feet block of the shelter (the head block is the one above)
-        int drainCd, stolenWater;         // draining a player's water; buckets of it this bot is carrying
+        boolean airGuard;                 // shield up because the target is in the air
         boolean nullLook, spearRun;       // wraith: dressed as a Null / this flight is a spear run
         int fState, fTick, rocketCd, passes, helpReact, mendRounds;
         double minDist;
@@ -103,6 +102,8 @@ public final class BotManager {
             this.name = name; this.owner = owner; this.type = type;
             this.totems = switch (type) { case NAKED -> 0; case STACKED -> 6; case HARD, SLAYER -> 3; case NULL, MAFIA -> 0; default -> 2; };
             this.carts = type == Type.STACKED ? 8 : type == Type.HARD ? 4 : 0;
+            boolean weak = type == Type.NAKED || type == Type.NORMAL || type == Type.REDSTONER;
+            this.potter = type != Type.NULL && RANDOM.nextInt(100) < (weak ? 75 : 30);
         }
     }
 
@@ -634,7 +635,12 @@ public final class BotManager {
             if (b.type != Type.NULL) continue;
             n++;
             ServerPlayerEntity p = s.getPlayerManager().getPlayer(b.name);
-            if (p != null) toVoid(p);
+            if (p != null) {
+                toVoid(p);
+                // backup: if the fall somehow does not kill it, it is killed a moment later
+                final String name = b.name;
+                later(40, () -> { Bot again = BOTS.get(name); if (again != null) act(s, again, "kill"); });
+            } else b.doomed = true; // still joining: it cannot be teleported yet
         }
         return n;
     }
@@ -726,7 +732,7 @@ public final class BotManager {
         if (owner == null || owner.getEntityWorld() != w || !owner.isAlive() || owner.isCreative()) { b.help = ""; return false; }
         if (b.help.isEmpty()) {
             if (b.helpCd > 0 || b.stepOut > 0 || helperFor(s, owner, w) != b) return false; // only one (random) Null helps
-            if (inCobweb(w, owner)) b.help = "water";
+            if (inCobweb(w, owner) && hasBucket(bot)) b.help = "water";
             else if (owner.getHealth() <= 12 && b.ownerPotCd <= 0) b.help = "heal";
             else if (owner.getHealth() <= 12 && b.turtleCd <= 0) b.help = "turtle";
             else if (!BUFF_LEFT.getOrDefault(b.owner, new ArrayDeque<>()).isEmpty()) b.help = "buff";
@@ -780,17 +786,24 @@ public final class BotManager {
             b.lookGoal = at; b.lookSpeed = 30f;
             step(b, react(), () -> act(s, b, "hotbar " + WATER));
             step(b, turnTicks(bot, at, 30f) + 2, () -> {
+                if (!hasBucket(bot)) return;
                 BlockPos feet = owner.getBlockPos();
                 List<BlockPos> poured = new ArrayList<>();
                 for (BlockPos pos : new BlockPos[]{feet, feet.up()})
                     if (w.getBlockState(pos).isOf(Blocks.COBWEB)) { w.setBlockState(pos, Blocks.WATER.getDefaultState()); poured.add(pos.toImmutable()); }
+                if (poured.isEmpty()) return;
+                hotbar(s, b, WATER, "minecraft:bucket");
                 w.playSound(null, owner.getX(), owner.getY(), owner.getZ(), net.minecraft.sound.SoundEvents.ITEM_BUCKET_EMPTY, net.minecraft.sound.SoundCategory.PLAYERS, 1f, 1f);
                 bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
                 later(25 + RANDOM.nextInt(10), () -> { // the Null takes the water back
-                    for (BlockPos pos : poured) if (w.getBlockState(pos).isOf(Blocks.WATER)) w.setBlockState(pos, Blocks.AIR.getDefaultState());
+                    boolean scooped = false;
+                    for (BlockPos pos : poured) if (w.getBlockState(pos).isOf(Blocks.WATER)) { w.setBlockState(pos, Blocks.AIR.getDefaultState()); scooped = true; }
+                    if (scooped) hotbar(s, b, WATER, "minecraft:water_bucket");
+                    w.playSound(null, owner.getX(), owner.getY(), owner.getZ(), net.minecraft.sound.SoundEvents.ITEM_BUCKET_FILL, net.minecraft.sound.SoundCategory.PLAYERS, 1f, 1f);
+                    bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
+                    later(5 + RANDOM.nextInt(6), () -> { Bot again = BOTS.get(b.name); if (again != null) act(s, again, "hotbar " + WEAPON); });
                 });
             });
-            step(b, 4, () -> act(s, b, "hotbar " + WEAPON));
             b.helpCd = 60;
         } else {
             if (s.getTicks() < NEXT_POT.getOrDefault(b.owner, 0)) { b.helpWait = 1; return true; } // one potion at a time: they take turns
@@ -914,7 +927,11 @@ public final class BotManager {
             // head down (a quick flick), bottle in hand, then one bottle every 3 ticks; every bottle mends the armour a good bit
             smoothLook(bot, new Vec3d(bot.getX(), bot.getY() - 2, bot.getZ()), 45f);
             if (!bot.getMainHandStack().isOf(Items.EXPERIENCE_BOTTLE)) {
-                if (!bot.getInventory().getStack(HEAL - 1).isOf(Items.EXPERIENCE_BOTTLE)) hotbar(s, b, HEAL, "minecraft:experience_bottle 64");
+                if (!bot.getInventory().getStack(HEAL - 1).isOf(Items.EXPERIENCE_BOTTLE)) {
+                    if (b.xpLeft <= 0) { b.mendTicks = 0; b.mendWait = 0; b.mendCd = 200; b.mendRounds = 0; step(b, react(), () -> act(s, b, "hotbar " + WEAPON)); return true; } // out of bottles
+                    int give = Math.min(64, b.xpLeft); b.xpLeft -= give;
+                    hotbar(s, b, HEAL, "minecraft:experience_bottle " + give);
+                }
                 step(b, react(), () -> act(s, b, "hotbar " + HEAL));
                 return true;
             }
@@ -933,13 +950,14 @@ public final class BotManager {
         // nobody around (or K was pressed): mend in place until everything is full; in a fight only when it gets really low
         boolean quiet = enemy == null || ed > 24 || isCalm(b);
         if (b.mendCd > 0 || armorFraction(bot) > (quiet ? 0.97f : 0.35f)) return false;
+        if (b.xpLeft <= 0 && !bot.getInventory().getStack(HEAL - 1).isOf(Items.EXPERIENCE_BOTTLE)) return false; // no bottles left
+        if (!quiet && enemy != null && ed < 16 && !bot.getInventory().getStack(PEARL - 1).isOf(Items.ENDER_PEARL)) { b.mendCd = 100; return false; } // no pearls left: it cannot run away to mend
         act(s, b, "stop");
         b.moving = false;
         b.strafe = "";
         if (!quiet && enemy != null && ed < 16) {
             Vec3d away = new Vec3d(bot.getX() - enemy.getX(), 0, bot.getZ() - enemy.getZ());
             away = away.lengthSquared() < 0.01 ? new Vec3d(1, 0, 0) : away.normalize();
-            hotbar(s, b, PEARL, "minecraft:ender_pearl 1");
             Vec3d aim = new Vec3d(bot.getX() + away.x * 30, bot.getEyeY() + 9, bot.getZ() + away.z * 30);
             b.lookGoal = aim; b.lookSpeed = 40f;
             step(b, react(), () -> act(s, b, "hotbar " + PEARL));
@@ -954,10 +972,10 @@ public final class BotManager {
 
     /** Every bot pots itself: healing when low, Strength II when it has run out. The Null does the same for its owner. */
     private static boolean selfPot(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w) {
-        if (b.selfPotCd > 0 || b.stun > 0 || b.flyTicks > 0) return false;
+        if (!b.potter || b.selfPotCd > 0 || b.stun > 0 || b.flyTicks > 0) return false; // not every bot pots
         boolean needHeal = bot.getHealth() <= 10 && b.heals > 0;
         net.minecraft.entity.effect.StatusEffectInstance st = bot.getStatusEffect(StatusEffects.STRENGTH);
-        boolean needBuff = st == null || st.getAmplifier() < 1 || st.getDuration() < 200;
+        boolean needBuff = b.buffs > 0 && (st == null || st.getAmplifier() < 1 || st.getDuration() < 200); // only 2 strength potions each
         if (!needHeal && !needBuff) return false;
         act(s, b, "stop");
         b.moving = false;
@@ -971,7 +989,7 @@ public final class BotManager {
             bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
         });
         step(b, 3, () -> {});
-        if (needHeal) { b.heals--; b.selfPotCd = 30; } else b.selfPotCd = 60;
+        if (needHeal) { b.heals--; b.selfPotCd = 30; } else { b.buffs--; b.selfPotCd = 60; }
         return true;
     }
 
@@ -1165,12 +1183,23 @@ public final class BotManager {
         step(b, react(), () -> act(s, b, "hotbar " + WEAPON));
     }
 
+    /** A golden apple while nothing is going on: stop, take it out, eat it (1.6 s), sword back in hand. */
+    private static void eatAppleCalm(MinecraftServer s, Bot b) {
+        b.appleCd = 220;
+        act(s, b, "stop");
+        b.moving = false; b.walking = false; b.wanderTo = null; b.strafe = "";
+        step(b, react(), () -> act(s, b, "hotbar " + GAPPLE));
+        step(b, 2 + RANDOM.nextInt(3), () -> act(s, b, "use continuous"));
+        step(b, 33, () -> { act(s, b, "stop"); b.moving = false; });
+        step(b, react(), () -> act(s, b, "hotbar " + WEAPON));
+    }
+
     /** Wind charge launch: flick the head down, take it out, right click and jump on the same tick (the real technique). */
     private static void windLaunch(MinecraftServer s, Bot b, ServerPlayerEntity bot) {
         if (b.type == Type.NULL) return; // Nulls and commanders have no wind charges at all
+        if (!hasWindCharge(bot)) return; // out of wind charges: nothing is made up on the spot
         if (s.getTicks() - WIND_LAST.getOrDefault(b.owner, -1000) < 100) return; // only one launch at a time, never two bots at once
         WIND_LAST.put(b.owner, s.getTicks());
-        hotbar(s, b, WIND, "minecraft:wind_charge 16");
         Vec3d down = new Vec3d(bot.getX(), bot.getY() - 2, bot.getZ());
         b.lookGoal = down; b.lookSpeed = 60f;
         step(b, react(), () -> act(s, b, "hotbar " + WIND));
@@ -1483,7 +1512,8 @@ public final class BotManager {
             hotbar(s, b, GAPPLE, "minecraft:golden_apple 8");
             hotbar(s, b, PEARL, "minecraft:ender_pearl 6");
             hotbar(s, b, WATER, "minecraft:water_bucket");
-            hotbar(s, b, WEB, "minecraft:cobweb 16");
+            slot(s, b, "inventory.20", "minecraft:water_bucket"); // the second (and last) bucket
+            hotbar(s, b, WEB, "minecraft:cobweb 8");
             hotbar(s, b, ROCKET, ROCKETS); // for his elytra flights (shares the slot with nothing else: he never uses an axe)
             hotbar(s, b, HORN, "minecraft:goat_horn[instrument=\"minecraft:dream_goat_horn\"]");
             offhand(s, b, "totem_of_undying"); // commanders fight with totems (the other Nulls only have shields)
@@ -1529,7 +1559,8 @@ public final class BotManager {
             hotbar(s, b, PEARL, "minecraft:ender_pearl 6");
             hotbar(s, b, WIND, "minecraft:wind_charge " + (b.type == Type.MACE ? 64 : 16));
             hotbar(s, b, WATER, "minecraft:water_bucket");
-            hotbar(s, b, WEB, "minecraft:cobweb 16");
+            slot(s, b, "inventory.20", "minecraft:water_bucket"); // the second (and last) bucket
+            hotbar(s, b, WEB, "minecraft:cobweb 8");
             if (hasMace(b.type)) hotbar(s, b, MACE, "minecraft:mace[enchantments=" + MACE_ENCHANTS + "]");
             if (flier(b)) hotbar(s, b, ROCKET, ROCKETS);
             else hotbar(s, b, AXE, "minecraft:" + m + "_axe[enchantments=" + weaponEnchants(b) + "]");
@@ -1549,6 +1580,7 @@ public final class BotManager {
         b.heals = 0; b.buffs = 0; b.chorus = 0; // its potions are for the owner only
         b.blockItem = RANDOM.nextBoolean() ? "end_stone" : "netherrack";
         hotbar(s, b, WATER, "minecraft:water_bucket"); // no wind charges: the real Nulls do not have any
+        slot(s, b, "inventory.20", "minecraft:water_bucket"); // the second (and last) bucket
         hotbar(s, b, WEB, "minecraft:" + b.blockItem + " 64");
         hotbar(s, b, AXE, "minecraft:netherite_axe[enchantments=" + weaponEnchants(b) + "]");
         String[] kit = {"strong_healing", "strong_healing", "strong_healing", "strong_healing", "strong_healing", "strong_healing",
@@ -1663,6 +1695,13 @@ public final class BotManager {
                 if (b.joined || b.age > 600) { removeWater(b); dropBuilt(b); DIED.remove(b.name); it.remove(); }
                 continue;
             }
+            if (b.doomed) { // it joined after the Totem Of Null shattered: straight into the void
+                b.doomed = false;
+                toVoid(p);
+                final String name = b.name;
+                later(40, () -> { Bot again = BOTS.get(name); if (again != null) act(s, again, "kill"); });
+                continue;
+            }
             if (p instanceof BotPlayer ebp) ebp.edgeSafe = b.flyTicks <= 0 && b.cState == 0; // elytra take-offs may leave a ledge on purpose
             if (!b.joined) {
                 b.joined = true;
@@ -1700,6 +1739,7 @@ public final class BotManager {
                 ServerWorld w = (ServerWorld) p.getEntityWorld();
                 Vec3d here = new Vec3d(p.getX(), p.getY(), p.getZ());
                 if (safetyTick(s, b, p)) continue;
+                if (b.hunting != true && runScript(b, p)) continue; // the water routine (hunting heralds run it inside think)
                 if (b.hornWait > 0) {
                     p.lookAt(EntityAnchorArgumentType.EntityAnchor.EYES, here.add(b.forward.multiply(8)).add(0, 1.6, 0));
                     if (--b.hornWait == 0) {
@@ -1727,6 +1767,10 @@ public final class BotManager {
         }
     }
 
+    /** Water bucket clutch before a long fall. Off: bots only use water to put out a fire (when nobody is attacking) or to get out of a cobweb. */
+    private static final boolean FALL_CLUTCH = false;
+
+
     /**
      * Staying alive like a careful player: a water bucket clutch before a long fall, water on yourself when burning or in lava.
      * (Swimming is in BotPlayer: a bot in water always holds jump.) True while it is busy with that this tick. Not while flying with the elytra.
@@ -1738,14 +1782,15 @@ public final class BotManager {
         boolean hasWater = b.type != Type.NAKED && b.type != Type.MAFIA;
 
         // burning or standing in lava: pour water on yourself
-        if (hasWater && b.water == null && b.safeCd <= 0 && (bot.isOnFire() || bot.isInLava()) && !bot.isTouchingWater()) {
-            BlockPos at = bot.getBlockPos();
-            if (canPour(w, at)) {
-                b.safeCd = 60;
-                act(s, b, "hotbar " + WATER);
-                pourWater(b, w, at, 40);
-                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-                later(8, () -> { Bot again = BOTS.get(b.name); if (again != null) act(s, again, "hotbar " + WEAPON); });
+        // only when nobody is hitting it, and never in mid-air: it has to be standing on something (or standing in lava)
+        boolean beingHit = bot.getAttacker() != null && bot.age - bot.getLastAttackedTime() <= 100;
+        if (hasWater && b.water == null && b.safeCd <= 0 && !beingHit && (bot.isOnFire() && bot.isOnGround() || bot.isInLava()) && !bot.isTouchingWater() && hasBucket(bot)) {
+            BlockPos at = bot.getBlockPos().toImmutable();
+            BlockState st = w.getBlockState(at);
+            if (bot.isInLava() || st.getCollisionShape(w, at).isEmpty()) {
+                b.safeCd = 120;
+                humanPour(s, b, bot, w, at, false);
+                return true;
             }
         }
 
@@ -1753,7 +1798,7 @@ public final class BotManager {
         if (bot.isOnGround() || bot.isTouchingWater() || bot.isClimbing() || Double.isNaN(b.groundY)) b.groundY = bot.getY();
         if (bot.isOnGround() || bot.isTouchingWater() || bot.isClimbing() || bot.hasVehicle()) return false;
         double fallen = b.groundY - bot.getY();
-        if (!hasWater || b.water != null || fallen < 2.5 || bot.getVelocity().y > -0.4) return false;
+        if (!FALL_CLUTCH || !hasWater || b.water != null || fallen < 2.5 || bot.getVelocity().y > -0.4) return false;
         Vec3d from = new Vec3d(bot.getX(), bot.getY(), bot.getZ());
         net.minecraft.util.hit.BlockHitResult hit = w.raycast(new net.minecraft.world.RaycastContext(from, from.add(0, -10, 0),
             net.minecraft.world.RaycastContext.ShapeType.COLLIDER, net.minecraft.world.RaycastContext.FluidHandling.ANY, bot));
@@ -1761,13 +1806,14 @@ public final class BotManager {
         BlockPos ground = hit.getBlockPos();
         if (!w.getFluidState(ground).isEmpty()) return false; // it lands in water already (or lava: nothing to do about that)
         double dist = from.y - hit.getPos().y;
-        if (fallen + dist <= 8) return false;                // a small drop or knockback: just take it
+        if (fallen + dist <= 3.5) return false;              // it would not hurt
         smoothLook(bot, new Vec3d(bot.getX(), bot.getY() - 5, bot.getZ()), 70f); // eyes down
         if (dist > 3.2) return true;                          // wait for the right moment, like a real MLG
         BlockPos at = ground.up();
-        if (!canPour(w, at)) return true;
+        if (!w.getBlockState(at).getCollisionShape(w, at).isEmpty()) return true;
         act(s, b, "hotbar " + WATER);
-        pourWater(b, w, at, 40);
+        w.setBlockState(at, Blocks.WATER.getDefaultState());
+        b.water = at.toImmutable(); b.waterWorld = w; b.waterTicks = 40;
         bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
         later(10, () -> { Bot again = BOTS.get(b.name); if (again != null) act(s, again, "hotbar " + WEAPON); });
         return true;
@@ -1775,7 +1821,7 @@ public final class BotManager {
 
     private static void think(MinecraftServer s, Bot b, ServerPlayerEntity bot) {
         b.cartCd--; b.flyCd--; b.invisCd--;
-        b.attackCd--; b.appleCd--; b.pearlCd--; b.windCd--; b.healCd--; b.webCd--; b.ownerPotCd--; b.turtleCd--; b.mendCd--; b.selfPotCd--; b.chorusCd--; b.dodgeCd--; b.helpCd--; b.buildCd--; b.mineCd--; b.trapCd--; b.cannonCd--; b.drainCd--;
+        b.attackCd--; b.appleCd--; b.pearlCd--; b.windCd--; b.healCd--; b.webCd--; b.ownerPotCd--; b.turtleCd--; b.mendCd--; b.selfPotCd--; b.chorusCd--; b.dodgeCd--; b.helpCd--; b.buildCd--; b.mineCd--; b.trapCd--; b.cannonCd--;
         // after an attribute swap, go back to the sword
         if (b.swapBack > 0 && --b.swapBack == 0 && b.busy <= 0) act(s, b, "hotbar " + WEAPON);
         // sprint reset (w-tap) finishes here
@@ -1787,8 +1833,6 @@ public final class BotManager {
         }
 
         if (safetyTick(s, b, bot)) return; // a human reacts to a long fall, fire, lava and running out of air before anything else
-        b.shelterCd--;
-        if (guardFromAbove(s, b, bot)) return; // a mace from above comes before eating, building or anything else
         if (b.jumpIn > 0 && --b.jumpIn == 0 && bot.isOnGround()) act(s, b, "jump once");
         if (b.punchIn > 0 && --b.punchIn == 0) bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
         if (runScript(b, bot)) return;
@@ -1803,9 +1847,6 @@ public final class BotManager {
         }
 
         ServerWorld w = (ServerWorld) bot.getEntityWorld();
-
-        // low health: two cobwebs on itself, then heal inside them
-        if (b.shelter > 0 ? shelterTick(s, b, bot, w) : startShelter(s, b, bot, w)) return;
 
         // a Null helps its owner like a player would: runs over, turns, throws the potion / pours the water
         if (b.type == Type.NULL && helpOwner(s, b, bot, w)) return;
@@ -1836,20 +1877,9 @@ public final class BotManager {
         }
 
         // stuck in a cobweb: pour water on it, pick the water back up shortly after
-        if (b.type != Type.NAKED && b.type != Type.MAFIA && b.water == null && w.getBlockState(bot.getBlockPos()).isOf(Blocks.COBWEB)) {
-            BlockPos at = bot.getBlockPos().toImmutable();
-            act(s, b, "stop");
-            b.moving = false;
-            Vec3d down = new Vec3d(bot.getX(), bot.getY() - 2, bot.getZ());
-            b.lookGoal = down; b.lookSpeed = 50f;
-            boolean bucket = canPour(w, at) && b.water == null;
-            step(b, react(), () -> act(s, b, "hotbar " + (bucket ? WATER : WEAPON)));
-            step(b, turnTicks(bot, down, 50f) + (bucket ? 2 : 8), () -> {
-                if (!w.getBlockState(at).isOf(Blocks.COBWEB)) return;
-                if (!bucket || !pourWater(b, w, at, 20)) w.breakBlock(at, false); // cut with the sword
-                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-            });
-            step(b, 4, () -> act(s, b, "hotbar " + WEAPON));
+        if (b.type != Type.NAKED && b.type != Type.MAFIA && b.water == null && hasBucket(bot) && w.getBlockState(bot.getBlockPos()).isOf(Blocks.COBWEB)) {
+            b.safeCd = 60;
+            humanPour(s, b, bot, w, bot.getBlockPos().toImmutable(), true);
             return;
         }
 
@@ -1870,241 +1900,6 @@ public final class BotManager {
             }
             case ATTACK -> fight(s, b, bot, w);
         }
-    }
-
-    // ---------- shield against mace smashes ----------
-
-    /** A real player in the air above this bot, close enough to smash it. */
-    private static ServerPlayerEntity smasher(MinecraftServer s, Bot b, ServerPlayerEntity bot) {
-        for (ServerPlayerEntity p : s.getPlayerManager().getPlayerList()) {
-            String n = p.getNameForScoreboard();
-            boolean isOwner = n.equals(b.owner);
-            if (p == bot || BOTS.containsKey(n) || p.getEntityWorld() != bot.getEntityWorld() || p.isSpectator() || !p.isAlive()) continue;
-            if (isOwner && b.type == Type.NULL || p.isCreative() && !isOwner) continue;
-            if (!airborne(p) || p.getAbilities().flying) continue;
-            double up = p.getY() - bot.getY();
-            if (up < 0.5 || up > 40 || Math.hypot(p.getX() - bot.getX(), p.getZ() - bot.getZ()) > 8) continue;
-            // higher than any jump (the mace may still be swapped in last moment), or already falling with the mace out
-            if (up > 2.0 || p.getMainHandStack().isOf(Items.MACE) && (up > 1.2 || p.fallDistance > 1.0)) return p;
-        }
-        return null;
-    }
-
-    /** Keeps the shield up while a player is above, then puts the totem back. True while the bot is doing that. */
-    private static boolean guardFromAbove(MinecraftServer s, Bot b, ServerPlayerEntity bot) {
-        boolean able = b.type != Type.NAKED && b.type != Type.MAFIA && !b.herald && b.mode == Mode.ATTACK && !isCalm(b)
-            && b.flyTicks <= 0 && b.shelter <= 0 && b.stepOut <= 0
-            && !bot.getItemCooldownManager().isCoolingDown(new net.minecraft.item.ItemStack(Items.SHIELD)); // an axe disabled it
-        ServerPlayerEntity threat = able ? smasher(s, b, bot) : null;
-        if (threat != null) {
-            if (!b.airGuard) {
-                b.script.clear(); b.lookGoal = null; b.busy = 0;
-                act(s, b, "stop");
-                if (!bot.getOffHandStack().isOf(Items.SHIELD)) {
-                    if (bot.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING)) b.totems++; // back into the bag
-                    offhand(s, b, "shield");
-                    b.guardSwapped = true;
-                }
-                b.airGuard = true;
-            }
-            b.airLinger = 6;
-        } else if (!b.airGuard) return false;
-        else if (!able || --b.airLinger <= 0) { // over: shield down, totem back
-            act(s, b, "stop");
-            if (b.guardSwapped && b.mode != Mode.SHIELD) {
-                if (b.totems > 0) { offhand(s, b, "totem_of_undying"); b.totems--; }
-                else offhand(s, b, "air");
-            }
-            b.airGuard = b.guardSwapped = b.guarding = false;
-            b.moving = false;
-            b.strafe = "";
-            return false;
-        }
-        b.guarding = true;
-        b.moving = false;
-        b.strafe = "";
-        b.critWait = 0;
-        act(s, b, "use continuous");
-        if (threat != null) smoothLook(bot, new Vec3d(threat.getX(), threat.getEyeY(), threat.getZ()), 45f);
-        return true;
-    }
-
-    // ---------- cobweb shelter ----------
-
-    private static boolean isWeb(ServerWorld w, BlockPos pos) { return w.getBlockState(pos).isOf(Blocks.COBWEB); }
-
-    /** Places one of the bot's cobwebs on top of the block below pos, with a real interaction. */
-    private static void placeWeb(ServerWorld w, ServerPlayerEntity bot, BlockPos pos) {
-        if (!w.getBlockState(pos).isAir()) return;
-        net.minecraft.util.hit.BlockHitResult hit = new net.minecraft.util.hit.BlockHitResult(
-            Vec3d.ofCenter(pos.down()).add(0, 0.5, 0), Direction.UP, pos.down(), false);
-        bot.interactionManager.interactBlock(bot, w, bot.getInventory().getStack(WEB - 1), net.minecraft.util.Hand.MAIN_HAND, hit);
-        bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-    }
-
-    /** Low health with a player close: cobweb at its own feet and head, so it cannot be hit while it heals. */
-    private static boolean startShelter(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w) {
-        if (b.type == Type.NAKED || b.type == Type.MAFIA || b.mode != Mode.ATTACK || isCalm(b) || b.shelterCd > 0
-                || b.flyTicks > 0 || !bot.isOnGround() || bot.isTouchingWater() || bot.getHealth() > 10 * b.nerve) return false;
-        net.minecraft.item.ItemStack webs = bot.getInventory().getStack(WEB - 1);
-        if (!webs.isOf(Items.COBWEB) || webs.getCount() < 2 || !hasApple(bot) && b.heals <= 0) return false;
-        ServerPlayerEntity enemy = nearestEnemy(s, b, bot, w);
-        if (enemy == null || bot.squaredDistanceTo(enemy) > 8 * 8) return false;
-        BlockPos feet = bot.getBlockPos().toImmutable();
-        if (!w.getBlockState(feet).isAir() || !w.getBlockState(feet.up()).isAir() || !w.getBlockState(feet.down()).isSolidBlock(w, feet.down())) return false;
-        act(s, b, "stop");
-        b.moving = false;
-        b.strafe = "";
-        b.jumpIn = 0;
-        b.shelter = 200;
-        Vec3d down = new Vec3d(bot.getX(), bot.getY() - 1, bot.getZ());
-        b.lookGoal = down; b.lookSpeed = 60f;
-        step(b, react(), () -> act(s, b, "hotbar " + WEB));
-        step(b, turnTicks(bot, down, 60f) + 1, () -> { b.shelterAt = bot.getBlockPos().toImmutable(); placeWeb(w, bot, b.shelterAt); });
-        step(b, 2, () -> placeWeb(w, bot, b.shelterAt.up()));
-        step(b, 2, () -> act(s, b, "hotbar " + WEAPON));
-        return true;
-    }
-
-    /** Inside the shelter: golden apple or healing potion until it is healthy again, then it cuts its way out. */
-    private static boolean shelterTick(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w) {
-        BlockPos feet = b.shelterAt;
-        // a web is gone (never placed, broken, or washed away) or it was pushed out: back to fighting
-        if (feet == null || !isWeb(w, feet) || !isWeb(w, feet.up()) || !bot.getBlockPos().equals(feet)) {
-            b.shelter = 0; b.shelterAt = null; b.shelterCd = 300;
-            return false;
-        }
-        boolean canHeal = hasApple(bot) || b.heals > 0;
-        if (--b.shelter <= 0 || bot.getHealth() >= 16 || !canHeal) {
-            b.shelter = 1; // stays "inside" until the webs are cut
-            Vec3d down = new Vec3d(bot.getX(), bot.getY() - 1, bot.getZ());
-            b.lookGoal = down; b.lookSpeed = 50f;
-            step(b, react(), () -> act(s, b, "hotbar " + WEAPON));
-            step(b, turnTicks(bot, down, 50f) + 6, () -> {
-                if (isWeb(w, feet.up())) w.breakBlock(feet.up(), false);
-                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-            });
-            step(b, 8, () -> {
-                if (isWeb(w, feet)) w.breakBlock(feet, false);
-                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-                b.shelter = 0; b.shelterAt = null; b.shelterCd = 400;
-            });
-            return true;
-        }
-        if (hasApple(bot) && b.appleCd <= 0) {
-            b.appleCd = 50;
-            step(b, react(), () -> act(s, b, "hotbar " + GAPPLE));
-            step(b, 2, () -> act(s, b, "use continuous"));
-            step(b, 33, () -> act(s, b, "stop"));
-            step(b, 2, () -> act(s, b, "hotbar " + WEAPON));
-        } else if (b.heals > 0 && b.selfPotCd <= 0) {
-            b.heals--;
-            b.selfPotCd = 30;
-            step(b, react(), () -> {
-                throwPotion(s, w, bot.getX(), bot.getY() + 0.3, bot.getZ(), "potion:\"minecraft:strong_healing\"");
-                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-            });
-        }
-        return true;
-    }
-
-    // ---------- water draining ----------
-
-    /** Water somebody poured from a bucket: a source block that is not part of a pool, and not a bot's own. */
-    private static boolean isPouredWater(ServerWorld w, BlockPos pos) {
-        BlockState st = w.getBlockState(pos);
-        if (!st.isOf(Blocks.WATER) || !st.getFluidState().isStill()) return false;
-        for (Bot o : BOTS.values()) if (o.waterWorld == w && pos.equals(o.water)) return false;
-        int sources = 0; // lakes, rivers and seas have source blocks side by side: leave those alone
-        for (Direction d : new Direction[]{Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST}) {
-            BlockState n = w.getBlockState(pos.offset(d));
-            if (n.isOf(Blocks.WATER) && n.getFluidState().isStill()) sources++;
-        }
-        return sources <= 1;
-    }
-
-    /** True when the bot can reach the middle of a block and no solid block or cobweb is in the way. */
-    private static boolean canReach(ServerWorld w, ServerPlayerEntity bot, BlockPos pos) {
-        Vec3d eye = bot.getEyePos(), c = Vec3d.ofCenter(pos);
-        if (eye.squaredDistanceTo(c) > 4.5 * 4.5) return false;
-        if (bot instanceof BotPlayer bp && bp.webBetween(eye, c)) return false;
-        return w.raycast(new net.minecraft.world.RaycastContext(eye, c, net.minecraft.world.RaycastContext.ShapeType.COLLIDER,
-            net.minecraft.world.RaycastContext.FluidHandling.NONE, bot)).getType() != net.minecraft.util.hit.HitResult.Type.BLOCK;
-    }
-
-    /** Water poured near the target: scoop it up with a bucket, or put a cobweb into it. */
-    private static boolean drainWater(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w, ServerPlayerEntity target) {
-        if (b.drainCd > 0 || b.type == Type.NAKED || b.type == Type.MAFIA || BOTS.containsKey(target.getNameForScoreboard())) return false;
-        net.minecraft.item.ItemStack held = bot.getInventory().getStack(WATER - 1);
-        boolean bucket = b.stolenWater < 3 && (held.isOf(Items.WATER_BUCKET) || held.isOf(Items.BUCKET));
-        boolean web = bot.getInventory().getStack(WEB - 1).isOf(Items.COBWEB);
-        if (!bucket && !web) return false;
-        BlockPos found = null;
-        double best = Double.MAX_VALUE;
-        for (BlockPos p : BlockPos.iterate(target.getBlockPos().add(-3, -1, -3), target.getBlockPos().add(3, 2, 3))) {
-            double d = bot.squaredDistanceTo(Vec3d.ofCenter(p));
-            if (d < best && isPouredWater(w, p) && canReach(w, bot, p)) { best = d; found = p.toImmutable(); }
-        }
-        if (found == null) return false;
-        final BlockPos at = found;
-        final boolean scoop = bucket && (!web || RANDOM.nextBoolean());
-        act(s, b, "stop");
-        b.moving = false;
-        b.strafe = "";
-        b.drainCd = 30;
-        Vec3d c = Vec3d.ofCenter(at);
-        b.lookGoal = c; b.lookSpeed = 55f;
-        step(b, react(), () -> {
-            if (scoop) hotbar(s, b, WATER, "minecraft:bucket");
-            act(s, b, "hotbar " + (scoop ? WATER : WEB));
-        });
-        step(b, turnTicks(bot, c, 55f) + 1, () -> {
-            if (!isPouredWater(w, at) || !canReach(w, bot, at)) return; // the player was faster
-            if (scoop) {
-                w.setBlockState(at, Blocks.AIR.getDefaultState());
-                w.playSound(null, at, net.minecraft.sound.SoundEvents.ITEM_BUCKET_FILL, net.minecraft.sound.SoundCategory.BLOCKS, 1f, 1f);
-                b.stolenWater++;
-                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-                return;
-            }
-            for (Direction d : Direction.values()) { // the cobweb goes in against a neighbouring block, like a real placement
-                BlockPos n = at.offset(d);
-                if (!w.getBlockState(n).isSolidBlock(w, n)) continue;
-                Direction face = d.getOpposite();
-                Vec3d point = Vec3d.ofCenter(n).add(face.getOffsetX() * 0.5, face.getOffsetY() * 0.5, face.getOffsetZ() * 0.5);
-                bot.interactionManager.interactBlock(bot, w, bot.getInventory().getStack(WEB - 1), net.minecraft.util.Hand.MAIN_HAND,
-                    new net.minecraft.util.hit.BlockHitResult(point, face, n, false));
-                bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-                return;
-            }
-        });
-        step(b, 3, () -> {
-            hotbar(s, b, WATER, "minecraft:water_bucket"); // full again (or still full)
-            act(s, b, "hotbar " + WEAPON);
-        });
-        return true;
-    }
-
-    /** The target is hiding in a cobweb: one bucket of the water taken from them washes it away. */
-    private static boolean useStolenWater(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w, ServerPlayerEntity target) {
-        if (b.stolenWater <= 0 || b.drainCd > 0 || b.water != null) return false;
-        BlockPos web = target.getBlockPos();
-        if (!isWeb(w, web) || !canPour(w, web) || bot.getEyePos().squaredDistanceTo(Vec3d.ofCenter(web)) > 4.5 * 4.5) return false;
-        final BlockPos at = web.toImmutable();
-        act(s, b, "stop");
-        b.moving = false;
-        b.strafe = "";
-        b.drainCd = 40;
-        Vec3d c = Vec3d.ofCenter(at);
-        b.lookGoal = c; b.lookSpeed = 55f;
-        step(b, react(), () -> act(s, b, "hotbar " + WATER));
-        step(b, turnTicks(bot, c, 55f) + 1, () -> {
-            if (!isWeb(w, at) || !pourWater(b, w, at, 12)) return; // picked up again shortly after
-            b.stolenWater--;
-            bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
-        });
-        step(b, 3, () -> act(s, b, "hotbar " + WEAPON));
-        return true;
     }
 
     private static void fight(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w) {
@@ -2157,6 +1952,15 @@ public final class BotManager {
             }
             // a different player hit us: turn on them instead of staying on the nearest one
             if (attacker != null) { target = attacker; best = bot.squaredDistanceTo(attacker); }
+            // a Null protects its owner first: whoever hit the owner (or whoever the owner is fighting) is hunted until dead
+            if (b.type == Type.NULL && owner != null && owner.getEntityWorld() == w && owner.isAlive()) {
+                ServerPlayerEntity threat = attackerOf(b, owner, w);
+                if (threat == null) threat = dogTarget(owner, bot);
+                if (threat != null) { // locked on: it hunts this player at any distance until they are dead (or gone), even if the owner dies first
+                    b.hunting = true; b.huntTarget = threat.getUuid();
+                    target = threat; best = bot.squaredDistanceTo(threat);
+                }
+            }
         }
         if (target == null) {
             if (b.flyTicks > 0) endFlight(s, b);
@@ -2176,6 +1980,15 @@ public final class BotManager {
 
         if (b.flyTicks <= 0 && chorus(s, b, bot, w, dist, health)) return;
         if (b.flyTicks > 0) { fly(s, b, bot, target, dist); return; }
+        // the target is in the air: a bot holding a shield keeps it up until the target lands
+        boolean tAir = airborne(target);
+        if (tAir && dist < 10 && bot.getOffHandStack().isOf(Items.SHIELD)) {
+            if (!b.airGuard) { act(s, b, "stop"); act(s, b, "use continuous"); b.airGuard = true; b.guarding = true; b.moving = false; b.strafe = ""; }
+            smoothLook(bot, new Vec3d(target.getX(), target.getEyeY(), target.getZ()), 30f);
+            return;
+        }
+        if (b.airGuard) { act(s, b, "stop"); b.airGuard = false; b.guarding = false; b.moving = false; b.strafe = ""; }
+
         // elytra fighters: take off with a real elytra and firework rockets, then spear run or mace dive
         if (flier(b) && b.flyCd <= 0 && bot.isOnGround() && dist > 7 && dist < 45 && health > 8 && bot.getInventory().getStack(ROCKET - 1).isOf(Items.FIREWORK_ROCKET)) {
             startFlight(s, b);
@@ -2197,8 +2010,6 @@ public final class BotManager {
             b.appleCd = 600;
             return;
         }
-        // take the player's water away, or wash their cobwebs off with water taken earlier
-        if (drainWater(s, b, bot, w, target) || useStolenWater(s, b, bot, w, target)) { b.critWait = 0; return; }
         if (b.type == Type.NULL) { b.calmDown = 25; if (buildCover(s, b, bot, w, target, dist, health)) return; }
         if (b.type != Type.NAKED && b.type != Type.MAFIA && useSupplies(s, b, bot, w, target, dist, health)) { b.critWait = 0; return; }
 
@@ -2246,7 +2057,7 @@ public final class BotManager {
         strafe(s, b, dist < 5 && !(above && hd < 4), skilled);
         hop(s, b, bot, !above && dist > 4.5);
 
-        double reach = 3.0; // same as a player
+        double reach = b.type == Type.SPEAR || b.type == Type.WRAITH ? 4.2 : 3.0;
         boolean falling = !bot.isOnGround() && bot.getVelocity().y < -0.1;
         boolean kit = b.type != Type.NAKED;
         b.blockSeen = target.isBlocking() ? b.blockSeen + 1 : 0;
@@ -2880,6 +2691,19 @@ public final class BotManager {
         double d2 = bot.squaredDistanceTo(owner);
         Vec3d eyeOwner = new Vec3d(owner.getX(), owner.getEyeY(), owner.getZ());
         Vec3d focus = battleFocus(s, owner, w);
+        b.appleCd--;
+
+        // somebody hit his owner (or him), or his owner is fighting someone: he joins in for real, golden apples and all (fight() does the eating)
+        ServerPlayerEntity threat = attackerOf(b, owner, w);
+        if (threat == null) threat = attackerOf(b, bot, w);
+        if (threat == null) threat = dogTarget(owner, bot);
+        if (threat != null && !isCommanderName(threat.getNameForScoreboard())) {
+            b.hunting = true; b.huntTarget = threat.getUuid(); b.mode = Mode.ATTACK;
+            b.walking = false; b.wanderTo = null; b.restock = false;
+            return;
+        }
+        // hurt and nobody to fight: he eats a golden apple
+        if (bot.getHealth() <= 14 && b.appleCd <= 0 && hasApple(bot) && b.script.isEmpty()) { eatAppleCalm(s, b); return; }
 
         if (b.hornPending && b.hornAt != null && b.hornDir != null) { // the horn was used again: blow it where he stands
             b.hornPending = false;
@@ -3135,8 +2959,6 @@ public final class BotManager {
                 if (b.spearRun) {
                     if (dist > 14) {
                         if (--b.rocketCd <= 0 && bot.getVelocity().lengthSquared() < 1.6) { fireRocket(s, b); b.rocketCd = 18; }
-                    } else if (bot instanceof BotPlayer bp && bp.webBetween(eye, tc)) {
-                        if (bot.isUsingItem()) act(s, b, "stop"); // no spear charge through a cobweb
                     } else if (!bot.isUsingItem()) { // close: spear out, hold the charge while flying through
                         act(s, b, "hotbar " + WEAPON);
                         act(s, b, "use continuous");
@@ -3289,7 +3111,8 @@ public final class BotManager {
     }
 
     private static void use(MinecraftServer s, Bot b, int slot, String look, int busy) {
-        if (slot == WIND) hotbar(s, b, WIND, "minecraft:wind_charge 16"); // never runs out
+        ServerPlayerEntity pl = s.getPlayerManager().getPlayer(b.name);
+        if (slot == WIND && (pl == null || !hasWindCharge(pl))) return;
         act(s, b, "hotbar " + slot);
         act(s, b, look);
         act(s, b, "use once");
@@ -3306,29 +3129,64 @@ public final class BotManager {
         b.moving = go;
     }
 
+    /**
+     * A human water bucket: it stops, fumbles for the bucket (the hotbar swap takes a moment), looks down at its feet, pours,
+     * stands in the water a short while, then looks at it, scoops it back up and goes back to the weapon.
+     * Used to put out a fire (never mid-air) and to get out of a cobweb. Every delay is a little different each time.
+     */
+    private static void humanPour(MinecraftServer s, Bot b, ServerPlayerEntity bot, ServerWorld w, BlockPos at, boolean web) {
+        act(s, b, "stop");
+        b.moving = false; b.strafe = ""; b.guarding = false;
+        float speed = web ? 38f + RANDOM.nextInt(14) : 46f + RANDOM.nextInt(16);
+        Vec3d down = new Vec3d(bot.getX(), bot.getY() - 1.5, bot.getZ());
+        b.lookGoal = down; b.lookSpeed = speed;
+        // the panic / fumble: 150 to 400 ms before the bucket is in hand (burning is quicker than a cobweb)
+        step(b, web ? 4 + RANDOM.nextInt(5) : 3 + RANDOM.nextInt(4), () -> act(s, b, "hotbar " + WATER));
+        step(b, turnTicks(bot, down, speed) + 2 + RANDOM.nextInt(3), () -> {
+            if (b.water != null) return;
+            boolean ok = web ? w.getBlockState(at).isOf(Blocks.COBWEB) : (bot.isInLava() || w.getBlockState(at).getCollisionShape(w, at).isEmpty());
+            if (!ok) return;
+            w.setBlockState(at, Blocks.WATER.getDefaultState());
+            w.playSound(null, bot.getX(), bot.getY(), bot.getZ(), net.minecraft.sound.SoundEvents.ITEM_BUCKET_EMPTY, net.minecraft.sound.SoundCategory.PLAYERS, 1f, 1f);
+            b.water = at; b.waterWorld = w; b.waterTicks = 200; // safety net: tickWater removes it if the script is interrupted (then the bucket stays empty)
+            hotbar(s, b, WATER, "minecraft:bucket"); // the bucket is empty while the water is out
+            bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
+        });
+        // stands in the water for a moment (the fire goes out / the web is gone), then looks at it and scoops it up
+        step(b, web ? 8 + RANDOM.nextInt(8) : 12 + RANDOM.nextInt(14), () -> {
+            if (b.water == null) return;
+            b.lookGoal = new Vec3d(bot.getX(), bot.getY() - 1.0, bot.getZ()); b.lookSpeed = 40f;
+        });
+        step(b, 4 + RANDOM.nextInt(4), () -> {
+            if (b.water == null) return;
+            if (b.waterWorld.getBlockState(b.water).isOf(Blocks.WATER)) {
+                w.playSound(null, bot.getX(), bot.getY(), bot.getZ(), net.minecraft.sound.SoundEvents.ITEM_BUCKET_FILL, net.minecraft.sound.SoundCategory.PLAYERS, 1f, 1f);
+                hotbar(s, b, WATER, "minecraft:water_bucket"); // scooped it back up: full again
+            }
+            bot.swingHand(net.minecraft.util.Hand.MAIN_HAND);
+            removeWater(b);
+        });
+        // back to the weapon, a beat later
+        step(b, 5 + RANDOM.nextInt(6), () -> act(s, b, "hotbar " + WEAPON));
+    }
+
+    /** Does this bot still have a full water bucket? Every bot has exactly 2 and never gets more. (It is empty while the water is out, and stays empty if it never gets it back.) */
+    private static boolean hasBucket(ServerPlayerEntity bot) {
+        if (bot.getInventory().getStack(WATER - 1).isOf(Items.WATER_BUCKET)) return true;
+        // the first bucket is empty (its water was drained or lost): the second one, and only that one, comes out of the inventory
+        if (bot.getInventory().getStack(29).isOf(Items.WATER_BUCKET)) { swapSlots(bot, 29, WATER - 1); return true; } // "inventory.20" = index 29
+        return false;
+    }
+
+    /** True if it has a wind charge to use: in the hotbar slot, or moved there from the spare stack. Nothing is ever created. */
+    private static boolean hasWindCharge(ServerPlayerEntity bot) {
+        if (bot.getInventory().getStack(WIND - 1).isOf(Items.WIND_CHARGE)) return true;
+        if (bot.getInventory().getStack(10).isOf(Items.WIND_CHARGE)) { swapSlots(bot, 10, WIND - 1); return true; } // stash = "inventory.1" = index 10
+        return false;
+    }
+
     private static void tickWater(Bot b) {
         if (b.water != null && --b.waterTicks <= 0) removeWater(b);
-    }
-
-    /**
-     * The only way a bot empties a bucket on itself or on an enemy: on top of solid ground, never in mid-air, never next to other
-     * water (two sources side by side would stay for good), and only one at a time so it is always picked up again.
-     */
-    private static boolean pourWater(Bot b, ServerWorld w, BlockPos pos, int ticks) {
-        if (b.water != null || !canPour(w, pos)) return false;
-        w.setBlockState(pos, Blocks.WATER.getDefaultState());
-        b.water = pos.toImmutable(); b.waterWorld = w; b.waterTicks = ticks;
-        w.playSound(null, pos, net.minecraft.sound.SoundEvents.ITEM_BUCKET_EMPTY, net.minecraft.sound.SoundCategory.BLOCKS, 1f, 1f);
-        return true;
-    }
-
-    private static boolean canPour(ServerWorld w, BlockPos pos) {
-        if (!w.getBlockState(pos).getCollisionShape(w, pos).isEmpty()) return false;
-        BlockPos below = pos.down();
-        if (w.getBlockState(below).getCollisionShape(w, below).isEmpty()) return false; // nothing under it: that is water in the air
-        for (BlockPos n : new BlockPos[]{pos, pos.north(), pos.south(), pos.east(), pos.west()})
-            if (w.getFluidState(n).isIn(net.minecraft.registry.tag.FluidTags.WATER)) return false;
-        return true;
     }
 
     private static void removeWater(Bot b) {

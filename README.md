@@ -116,13 +116,3 @@ Hold **The Totem Of Null** in your main hand and press **G** (rebindable under C
 
 ## Step-by-step actions (v11)
 Swap-hits (the hit follows the swap 1-2 ticks later), cobweb at the target's feet (real cobweb, looked at, placed with an interaction), the TNT-minecart trick (look, swap, rail, cart, back off, jump: each a separate step), the owner's cobweb water rescue (bucket out, look, pour) and armor mending (no more instant top-up: bottles continue until it is really full).
-
-## Cobwebs and shields (v33)
-- **No hits through cobwebs**: a bot cannot hit (sword, axe, mace, spear) when a cobweb is between its eyes and you. As in vanilla, one web at your feet leaves your upper body open.
-- **Cobweb shelter**: a bot at about 5 hearts with a player within 8 blocks webs its own feet and head, eats a golden apple or uses a healing potion inside, then cuts its way out. Bots now carry 16 cobwebs.
-- **Shields against the mace**: when you are above a bot (within 8 blocks sideways) it swaps the totem for a shield and holds it up until you are down. An axe still disables it.
-- Fixed: bots never actually raised an offhand shield (Nulls and `/bot shield` included).
-- **Water draining**: a bot that can reach water you poured puts a cobweb into it or scoops it with a bucket (pools, rivers and seas are left alone). It carries up to 3 scooped buckets and spends one to wash away a cobweb you are hiding in.
-- **Reach**: a melee hit needs you within 3 blocks of the bot both on the server and where your screen still draws it (about 3 ticks behind). Spear bots no longer swing from 4.2 blocks.
-- **Bot water**: only on top of solid ground, never beside other water, picked up again after 1-2 seconds. The fall clutch is only used for drops of more than 8 blocks.
-- **No punching**: bots only hit with a sword, axe (to break your shield), mace or spear; holding anything else they switch back to the sword first.
