@@ -26,7 +26,7 @@ import java.util.*;
  */
 public class AnySmpScreen extends Screen {
     // Acrylic: dark tinted glass with white overlays at low alpha, over the blurred world behind it.
-    private static final int PANEL = 0xD20B0D14, SIDEBAR = 0x0EFFFFFF, DIVIDER = 0x1CFFFFFF, ROW = 0x0FFFFFFF, ROW_HOVER = 0x1FFFFFFF,
+    private static final int PANEL = 0xB80B0D14, SIDEBAR = 0x0EFFFFFF, DIVIDER = 0x1CFFFFFF, ROW = 0x0FFFFFFF, ROW_HOVER = 0x1FFFFFFF,
             TILE = 0x1AFFFFFF, SEARCH = 0x30000000, SEARCH_BORDER = 0x30FFFFFF, PILL = 0x486366F1, BAR = 0xFF818CF8, ACCENT = 0xFF6366F1,
             ACCENT_LIGHT = 0xFF818CF8, TEXT = 0xFFF4F6FB, MUTED = 0xFF98A1B5, BADGE = 0x20FFFFFF, BADGE_TEXT = 0xFFC3C9DA, OFF = 0x40FFFFFF,
             VALUE = 0xFFA5B4FC, TOOLTIP_BG = 0xF0121420, TOOLTIP_EDGE = 0x90818CF8;
@@ -59,6 +59,11 @@ public class AnySmpScreen extends Screen {
     private final Map<String, Double> pending = new HashMap<>();
 
     private int x0, y0;
+    // animation state
+    private final Map<String, Float> anim = new HashMap<>();
+    private float navPos = -1f, chipX = -1f, chipW = 0f, contentT = 0f, baseFade = 1f;
+    private String contentKey = "", hoverId = null;
+    private long hoverSince = 0L;
     private TextFieldWidget search;
     private Category category = Category.HOME;
     private Filter filter = Filter.ALL;
@@ -173,17 +178,27 @@ public class AnySmpScreen extends Screen {
         for (int sh = 0; sh <= 24; sh += 8) r |= ((int) (((c0 >>> sh) & 255) + (((c1 >>> sh) & 255) - ((c0 >>> sh) & 255)) * t) & 255) << sh;
         return r;
     }
+    private static float ease(float t) { t = Math.max(0f, Math.min(1f, t)); float u = 1f - t; return 1f - u * u * u; }
+    /** A value that glides toward 1 while `on` and back to 0 otherwise (hover glows, button highlights). */
+    private float hv(String key, boolean on) {
+        float v = anim.getOrDefault(key, 0f);
+        v += ((on ? 1f : 0f) - v) * 0.28f;
+        if (Math.abs((on ? 1f : 0f) - v) < 0.01f) v = on ? 1f : 0f;
+        anim.put(key, v);
+        return v;
+    }
     private Item iconFor(Feature f) { return FEATURE_ICON.getOrDefault(f.id(), CAT_ICON.get(f.category())); }
     private static String fmt(double v) { return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v); }
 
-    private void iconRow(DrawContext c, int x, int y, int w, Item icon, String name, String desc, boolean hover) {
-        int h = ROW_H - 3;
-        rr(c, x, y, w, h, 6, hover ? ROW_HOVER : ROW);
-        outline(c, x, y, w, h, 6, hover ? 0x40FFFFFF : 0x12FFFFFF);
-        rr(c, x + 4, y + 3, 20, 20 - 0, 5, hover ? 0x2AFFFFFF : TILE);
-        c.drawItem(new ItemStack(icon), x + 6, y + 5);
-        text(c, name, x + 31, y + 4, TEXT, true);
-        text(c, fit(desc, w - 40, false), x + 31, y + 14, MUTED, false);
+    private void iconRow(DrawContext c, int x, int y, int w, Item icon, String name, String desc, float h) {
+        int rh = ROW_H - 3;
+        rr(c, x, y, w, rh, 6, lerp(ROW, ROW_HOVER, h));
+        outline(c, x, y, w, rh, 6, lerp(0x12FFFFFF, 0x40FFFFFF, h));
+        if (h > 0.04f) rr(c, x, y + 5, 2, rh - 10, 1, ((int) (0xD0 * h) << 24) | 0x818CF8); // accent edge that fades in on hover
+        rr(c, x + 4, y + 3, 20, 20, 5, lerp(TILE, 0x2AFFFFFF, h));
+        if (FADE > 0.45f) c.drawItem(new ItemStack(icon), x + 6, y + 5);
+        text(c, name, x + 31 + Math.round(h * 2), y + 4, TEXT, true);
+        text(c, fit(desc, w - 40, false), x + 31 + Math.round(h * 2), y + 14, MUTED, false);
     }
 
     // ---------- render ----------
@@ -191,14 +206,29 @@ public class AnySmpScreen extends Screen {
     public void render(DrawContext ctx, int mx, int my, float delta) {
         float t = Math.min(1f, (System.currentTimeMillis() - openedAt) / 220f);
         FADE = 1f - (1f - t) * (1f - t); // ease-out
+        baseFade = FADE;
         super.renderBackground(ctx, mx, my, delta); // the game's own blur behind the panel is what makes the glass look like acrylic
+        final int baseY = y0;
+        y0 = baseY + Math.round((1f - FADE) * 18); // the panel glides up into place while it fades in
+        if (search != null) search.setY(y0 + 43);
+        String ckey = category + "|" + page + "|" + filter + "|" + (settingsOf != null ? settingsOf.id() : "");
+        if (!ckey.equals(contentKey)) { contentKey = ckey; contentT = 0f; }
+        contentT = Math.min(1f, contentT + 0.07f);
 
         for (int i = 8; i >= 1; i--) outline(ctx, x0 - i, y0 - i + 2, W + 2 * i, H + 2 * i, 10 + i, ((0x16 / Math.max(1, i / 2)) << 24)); // soft drop shadow
         rr(ctx, x0, y0, W, H, 10, PANEL);
         ctx.fillGradient(x0 + 2, y0 + 1, x0 + W - 2, y0 + 70, a(0x1CFFFFFF), a(0x00FFFFFF)); // sheen across the top
         ctx.fillGradient(x0 + 2, y0 + H - 44, x0 + W - 2, y0 + H - 1, a(0x00000000), a(0x28000000)); // a little depth at the bottom
+        ctx.fillGradient(x0 + 2, y0 + 1, x0 + W - 2, y0 + 96, a(0x2A6366F1), a(0x006366F1)); // indigo glow from the top
+        ctx.fillGradient(x0 + SIDE, y0 + H - 90, x0 + W - 2, y0 + H - 1, a(0x0022D3EE), a(0x1622D3EE)); // cyan glow bottom right
         outline(ctx, x0, y0, W, H, 10, 0x30FFFFFF);
-        ctx.fill(x0 + 12, y0, x0 + W - 12, y0 + 1, a(0x70FFFFFF));
+        ctx.fill(x0 + 12, y0, x0 + W - 12, y0 + 1, a(0x50FFFFFF));
+        int shimmer = (int) ((System.currentTimeMillis() / 9) % (W + 160)) - 80; // a slow highlight sweeping along the top edge
+        for (int i = 0; i < 80; i++) {
+            int px = x0 + shimmer + i;
+            if (px < x0 + 12 || px >= x0 + W - 12) continue;
+            ctx.fill(px, y0, px + 1, y0 + 1, a(((int) (0xA0 * (1f - Math.abs(i - 40) / 40f)) << 24) | 0xC7D2FE));
+        }
 
         // sidebar
         rr(ctx, x0 + 6, y0 + 6, SIDE - 8, H - 12, 8, SIDEBAR);
@@ -211,14 +241,24 @@ public class AnySmpScreen extends Screen {
         text(ctx, "A", x0 + 20, y0 + 19, TEXT, true);
         text(ctx, "AnySMP", x0 + 38, y0 + 19, TEXT, true);
 
-        int sy = y0 + 42;
+        int navTop = y0 + 42;
+        int selIdx = settingsOf == null ? category.ordinal() : -1;
+        if (navPos < 0) navPos = Math.max(0, selIdx);
+        if (selIdx >= 0) navPos += (selIdx - navPos) * 0.28f;
+        if (selIdx >= 0) { // one pill that slides to the selected tab
+            int py = navTop + Math.round(navPos * NAV_H);
+            rr(ctx, x0 + 10, py, SIDE - 16, NAV_H - 3, 7, PILL);
+            outline(ctx, x0 + 10, py, SIDE - 16, NAV_H - 3, 7, 0x55818CF8);
+            rr(ctx, x0 + 10, py + 5, 3, NAV_H - 13, 1, BAR);
+        }
+        int sy = navTop;
         for (Category cat : Category.values()) {
             boolean sel = cat == category && settingsOf == null;
-            boolean navHover = !sel && mx >= x0 + 8 && mx < x0 + SIDE - 4 && my >= sy && my < sy + NAV_H - 2;
-            if (sel) { rr(ctx, x0 + 10, sy, SIDE - 16, NAV_H - 3, 7, PILL); outline(ctx, x0 + 10, sy, SIDE - 16, NAV_H - 3, 7, 0x55818CF8); }
-            else if (navHover) rr(ctx, x0 + 10, sy, SIDE - 16, NAV_H - 3, 7, 0x12FFFFFF);
-            ctx.drawItem(new ItemStack(CAT_ICON.get(cat)), x0 + 15, sy + 2);
-            text(ctx, cat.label, x0 + 36, sy + 7, sel ? TEXT : 0xFFB4BACB, sel);
+            boolean navOver = mx >= x0 + 8 && mx < x0 + SIDE - 4 && my >= sy && my < sy + NAV_H - 2;
+            float nh = hv("nav" + cat, !sel && navOver);
+            if (nh > 0.02f) rr(ctx, x0 + 10, sy, SIDE - 16, NAV_H - 3, 7, lerp(0x00FFFFFF, 0x16FFFFFF, nh));
+            ctx.drawItem(new ItemStack(CAT_ICON.get(cat)), x0 + 15 + Math.round(nh * 2), sy + 2);
+            text(ctx, cat.label, x0 + 36 + Math.round(nh * 2), sy + 7, sel ? TEXT : lerp(0xFFB4BACB, TEXT, nh), sel);
             int n = cat == Category.HOME ? 0 : FeatureRegistry.in(cat).size();
             if (n > 0) {
                 String ns = String.valueOf(n); int bw = tw(ns, false) + 9;
@@ -242,10 +282,11 @@ public class AnySmpScreen extends Screen {
         }
         boolean overClose = mx >= x0 + W - 26 && mx < x0 + W - 10 && my >= y0 + 8 && my < y0 + 24;
         boolean overRefresh = mx >= x0 + W - 44 && mx < x0 + W - 28 && my >= y0 + 8 && my < y0 + 24;
-        rr(ctx, x0 + W - 44, y0 + 8, 16, 16, 8, overRefresh ? 0x28FFFFFF : 0x10FFFFFF);
-        rr(ctx, x0 + W - 26, y0 + 8, 16, 16, 8, overClose ? 0x90EF4444 : 0x10FFFFFF);
-        text(ctx, "↻", x0 + W - 40, y0 + 12, overRefresh ? TEXT : MUTED, false);
-        text(ctx, "✕", x0 + W - 22, y0 + 12, overClose ? TEXT : MUTED, false);
+        float hr = hv("refresh", overRefresh), hc = hv("close", overClose);
+        rr(ctx, x0 + W - 44, y0 + 8, 16, 16, 8, lerp(0x10FFFFFF, 0x30FFFFFF, hr));
+        rr(ctx, x0 + W - 26, y0 + 8, 16, 16, 8, lerp(0x10FFFFFF, 0x90EF4444, hc));
+        text(ctx, "↻", x0 + W - 40, y0 + 12, lerp(MUTED, TEXT, hr), false);
+        text(ctx, "✕", x0 + W - 22, y0 + 12, lerp(MUTED, TEXT, hc), false);
         rr(ctx, x0 + SIDE + 10, y0 + 38, W - SIDE - 22, 20, 10, SEARCH);
         outline(ctx, x0 + SIDE + 10, y0 + 38, W - SIDE - 22, 20, 10, search != null && search.isFocused() ? 0x90818CF8 : SEARCH_BORDER);
         text(ctx, "⌕", x0 + SIDE + 20, y0 + 44, MUTED, false);
@@ -259,9 +300,9 @@ public class AnySmpScreen extends Screen {
         } else {
             if (category == Category.HOME && query.isBlank()) {
                 int y = listTop();
-                iconRow(ctx, rx, y, rw, Items.DIAMOND, "Any SMP Essentials 0.1.0", "Everything your SMP needs, in one place.", false);
-                iconRow(ctx, rx, y + ROW_H, rw, Items.NETHER_STAR, "Add favorites", "Star a feature from the list, or open one and star the settings you want.", false);
-                if (list.isEmpty()) iconRow(ctx, rx, y + ROW_H * 2, rw, Items.IRON_INGOT, "No favorites yet", "Star the features and settings you use most: click the star beside a feature.", false);
+                iconRow(ctx, rx, y, rw, Items.DIAMOND, "Any SMP Essentials 0.1.0", "Everything your SMP needs, in one place.", 0f);
+                iconRow(ctx, rx, y + ROW_H, rw, Items.NETHER_STAR, "Add favorites", "Star a feature from the list, or open one and star the settings you want.", 0f);
+                if (list.isEmpty()) iconRow(ctx, rx, y + ROW_H * 2, rw, Items.IRON_INGOT, "No favorites yet", "Star the features and settings you use most: click the star beside a feature.", 0f);
             }
             int rowsTop = category == Category.HOME && query.isBlank() ? listTop() + ROW_H * (list.isEmpty() ? 3 : 2) : listTop();
             int first = page * perPage();
@@ -271,71 +312,101 @@ public class AnySmpScreen extends Screen {
                 int ry = rowsTop + i * ROW_H;
                 boolean over = mx >= rx && mx < rx + rw && my >= ry && my < ry + ROW_H;
                 if (over) { hover = f; hoverY = ry; }
-                iconRow(ctx, rx, ry, rw - 74, iconFor(f), f.name(), f.description(), over);
-                text(ctx, ClientPrefs.isFavorite(f.id()) ? "★" : "☆", rx + rw - 64, ry + 8, ClientPrefs.isFavorite(f.id()) ? 0xFFFFC53D : MUTED, false);
-                if (!f.settings().isEmpty()) text(ctx, "⚙", rx + rw - 48, ry + 8, MUTED, false);
+                float tr = ease(contentT * 1.7f - i * 0.09f); // rows cascade in one after another
+                FADE = baseFade * tr;
+                int oy = ry + Math.round((1f - tr) * 10);
+                iconRow(ctx, rx, oy, rw - 74, iconFor(f), f.name(), f.description(), hv("row" + f.id(), over));
+                text(ctx, ClientPrefs.isFavorite(f.id()) ? "★" : "☆", rx + rw - 64, oy + 8, ClientPrefs.isFavorite(f.id()) ? 0xFFFFC53D : MUTED, false);
+                if (!f.settings().isEmpty()) text(ctx, "⚙", rx + rw - 48, oy + 8, MUTED, false);
                 float target = enabled(f) ? 1f : 0f;
-                float k = knob.merge(f.id(), target, (cur, tgt) -> cur + (tgt - cur) * 0.35f);
-                rr(ctx, rx + rw - 34, ry + 5, 28, 14, 7, lerp(OFF, ACCENT, k));
-                outline(ctx, rx + rw - 34, ry + 5, 28, 14, 7, 0x30FFFFFF);
-                int kx = rx + rw - 32 + Math.round(k * 14);
-                rr(ctx, kx, ry + 7, 10, 10, 5, 0xFFFFFFFF);
+                float k = knob.merge(f.id(), target, (cur, tgt) -> cur + (tgt - cur) * 0.3f);
+                rr(ctx, rx + rw - 34, oy + 5, 28, 14, 7, lerp(OFF, ACCENT, k));
+                outline(ctx, rx + rw - 34, oy + 5, 28, 14, 7, 0x30FFFFFF);
+                int stretch = Math.round((float) Math.sin(Math.PI * k) * 3f); // the knob stretches while it travels
+                int kx = rx + rw - 32 + Math.round(k * (14 - stretch));
+                rr(ctx, kx, oy + 7, 10 + stretch, 10, 5, 0xFFFFFFFF);
+                FADE = baseFade;
             }
         }
 
         // footer
         int fy = y0 + H - FOOT + 6;
         if (settingsOf == null) {
+            Filter[] fls = Filter.values();
+            int[] cx = new int[fls.length], cw = new int[fls.length];
             int fx = x0 + SIDE + 12;
-            for (Filter fl : Filter.values()) {
-                int w = tw(fl.label, false) + 14;
-                if (fl == filter) { rr(ctx, fx, fy - 4, w, 16, 8, 0xCC6366F1); outline(ctx, fx, fy - 4, w, 16, 8, 0x55FFFFFF); }
-                else if (mx >= fx && mx < fx + w && my >= fy - 4 && my < fy + 12) rr(ctx, fx, fy - 4, w, 16, 8, 0x16FFFFFF);
-                text(ctx, fl.label, fx + 7, fy, fl == filter ? TEXT : MUTED, false);
-                fx += w + 4;
+            for (int i = 0; i < fls.length; i++) { cw[i] = tw(fls[i].label, false) + 14; cx[i] = fx; fx += cw[i] + 4; }
+            int sel = filter.ordinal();
+            if (chipX < 0) { chipX = cx[sel]; chipW = cw[sel]; }
+            chipX += (cx[sel] - chipX) * 0.3f; chipW += (cw[sel] - chipW) * 0.3f; // the highlight glides between chips
+            rr(ctx, Math.round(chipX), fy - 4, Math.round(chipW), 16, 8, 0xCC6366F1);
+            outline(ctx, Math.round(chipX), fy - 4, Math.round(chipW), 16, 8, 0x55FFFFFF);
+            for (int i = 0; i < fls.length; i++) {
+                boolean over = mx >= cx[i] && mx < cx[i] + cw[i] && my >= fy - 4 && my < fy + 12;
+                float h = hv("chip" + i, over && i != sel);
+                if (h > 0.02f) rr(ctx, cx[i], fy - 4, cw[i], 16, 8, lerp(0x00FFFFFF, 0x16FFFFFF, h));
+                text(ctx, fls[i].label, cx[i] + 7, fy, i == sel ? TEXT : lerp(MUTED, TEXT, h), false);
             }
             String pg = (page + 1) + " / " + pages(list.size());
-            rr(ctx, prevX(), fy - 4, 16, 16, 8, 0x12FFFFFF); text(ctx, "‹", prevX() + 5, fy, MUTED, true);
-            rr(ctx, nextX(), fy - 4, 16, 16, 8, 0x12FFFFFF); text(ctx, "›", nextX() + 5, fy, MUTED, true);
+            boolean overPrev = mx >= prevX() && mx < prevX() + 16 && my >= fy - 4 && my < fy + 12;
+            boolean overNext = mx >= nextX() && mx < nextX() + 16 && my >= fy - 4 && my < fy + 12;
+            rr(ctx, prevX(), fy - 4, 16, 16, 8, lerp(0x12FFFFFF, 0x30FFFFFF, hv("prev", overPrev))); text(ctx, "‹", prevX() + 5, fy, MUTED, true);
+            rr(ctx, nextX(), fy - 4, 16, 16, 8, lerp(0x12FFFFFF, 0x30FFFFFF, hv("next", overNext))); text(ctx, "›", nextX() + 5, fy, MUTED, true);
             text(ctx, pg, prevX() - 8 - tw(pg, false), fy, MUTED, false);
         }
 
         super.render(ctx, mx, my, delta);
 
-        if (hover != null) {
+        String hid = hover != null ? hover.id() : null;
+        long now = System.currentTimeMillis();
+        if (!Objects.equals(hid, hoverId)) { hoverId = hid; hoverSince = now; }
+        float tf = hover == null ? 0f : ease((now - hoverSince - 400) / 180f); // the tooltip waits a moment, then fades in
+        if (hover != null && tf > 0f) {
+            FADE = baseFade * tf;
             String tip = "Click: " + (hover.settings().isEmpty() ? "toggle" : "open settings");
             String body = fit(hover.description(), 220, false);
             int tw = Math.max(Math.max(tw(hover.name(), true), tw(tip, false)), tw(body, false)) + 12;
-            int tx = Math.min(mx + 8, width - tw - 2), ty = Math.min(hoverY + ROW_H, height - 46);
+            int tx = Math.min(mx + 8, width - tw - 2), ty = Math.min(hoverY + ROW_H, height - 46) + Math.round((1f - tf) * 5);
             rr(ctx, tx, ty, tw, 36, 6, TOOLTIP_BG);
             outline(ctx, tx, ty, tw, 36, 6, TOOLTIP_EDGE);
             ctx.fill(tx + 4, ty, tx + tw - 4, ty + 1, a(0x66FFFFFF));
             text(ctx, hover.name(), tx + 6, ty + 4, TEXT, true);
             text(ctx, body, tx + 6, ty + 14, 0xFFB9BECC, false);
             text(ctx, tip, tx + 6, ty + 24, 0xFFC4A1FF, false);
+            FADE = baseFade;
         }
+        y0 = baseY;
     }
 
     private void renderSettings(DrawContext ctx) {
         int x = x0 + SIDE + 12, w = W - SIDE - 24, y = listTop();
         text(ctx, fit(settingsOf.description(), w, false), x, y - 2, MUTED, false);
         y += 14;
+        int idx = 0;
         for (Setting s : settingsOf.settings()) {
+            float tr = ease(contentT * 1.7f - idx++ * 0.1f);
+            FADE = baseFade * tr;
+            int yy = y + Math.round((1f - tr) * 8);
             double v = settingValue(settingsOf, s);
             String val = fmt(v) + s.unit();
-            text(ctx, fit(s.label(), w - tw(val, true) - 12, true), x, y, TEXT, true);
-            text(ctx, val, x + w - tw(val, true), y, VALUE, true);
-            int ty = y + 12;
+            text(ctx, fit(s.label(), w - tw(val, true) - 12, true), x, yy, TEXT, true);
+            text(ctx, val, x + w - tw(val, true), yy, VALUE, true);
+            int ty = yy + 12;
             rr(ctx, x, ty, 14, 14, 7, TILE); text(ctx, "-", x + 5, ty + 3, MUTED, true);
             rr(ctx, x + w - 14, ty, 14, 14, 7, TILE); text(ctx, "+", x + w - 10, ty + 3, MUTED, true);
             int tx0 = x + 20, tx1 = x + w - 20;
             rr(ctx, tx0, ty + 5, tx1 - tx0, 4, 2, 0x2CFFFFFF);
-            int kx = tx0 + (int) ((v - s.min()) / (s.max() - s.min()) * (tx1 - tx0));
+            float frac = (float) ((v - s.min()) / (s.max() - s.min()));
+            String ak = "sl" + settingsOf.id() + s.key();
+            float shown = anim.getOrDefault(ak, frac);
+            shown += (frac - shown) * 0.35f; anim.put(ak, shown); // the knob glides to its value
+            int kx = tx0 + (int) (shown * (tx1 - tx0));
             if (kx > tx0) rr(ctx, tx0, ty + 5, kx - tx0, 4, 2, ACCENT);
             rr(ctx, kx - 5, ty + 2, 10, 10, 5, 0xFFFFFFFF);
             outline(ctx, kx - 5, ty + 2, 10, 10, 5, 0x40818CF8);
             y += SET_H;
         }
+        FADE = baseFade;
         int by = y0 + H - FOOT - 2;
         button(ctx, x, by, 96, "Reset to default", MUTED, OFF);
         button(ctx, x + w - 62, by, 62, "Save", TEXT, ACCENT);
@@ -350,6 +421,7 @@ public class AnySmpScreen extends Screen {
     // ---------- input (1.21.9+ Click signatures; verify against your mappings) ----------
     @Override
     public boolean mouseClicked(Click click, boolean doubled) {
+        if (System.currentTimeMillis() - openedAt < 220) return true; // still gliding in
         if (super.mouseClicked(click, doubled)) return true;
         double mx = click.x(), my = click.y();
         if (click.button() != 0 || mx < x0 || mx > x0 + W || my < y0 || my > y0 + H) return false;

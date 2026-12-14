@@ -56,6 +56,7 @@ public final class BotManager {
         int carts, cartCd, flyTicks, flyCd = 100;
         float lastHealth = 20;
         boolean doomed; // the Totem Of Null popped while this Null was still joining: it goes into the void the moment it exists
+        double focus = 1.0; // streaky form: drifts up and down, so a bot has good and bad stretches like a person (multiplies the mistakes)
         boolean potter; // only some bots drink / throw potions on themselves (the weaker types more often); the rest never do
         int xpLeft = 64; // experience bottles it can still pull out to mend its armour (never refilled)
         Vec3d aim;
@@ -215,29 +216,26 @@ public final class BotManager {
             .append(Text.literal(body).styled(st -> st.withColor(0x55E6C8)));
     }
 
-    private static void say(ServerCommandSource src, String body) { src.sendFeedback(() -> msg(body), false); }
+    public static void say(ServerCommandSource src, String body) { src.sendFeedback(() -> msg(body), false); }
 
     // ---------- commands ----------
 
     public static void registerCommands(CommandDispatcher<ServerCommandSource> dispatcher, Predicate<ServerCommandSource> allowed) {
         LiteralArgumentBuilder<ServerCommandSource> bot = CommandManager.literal("bot").requires(allowed)
             .executes(c -> {
-                say(c.getSource(), "/bot spawn <type|wraith [null]>, /bot follow|attack|shield|jump|walk|run|stop, /bot slayer attack, /bot clear");
+                ServerCommandSource src = c.getSource();
+                StringBuilder types = new StringBuilder();
+                for (Type t : Type.values()) if (t != Type.MAFIA && t != Type.WRAITH) types.append(types.length() == 0 ? "" : ", ").append(t.id());
+                say(src, "Spawn: /bot spawn <" + types + "> [1-10], /bot spawn wraith [null], /bot spawn mafia [1-5], /bot spawn commander [letter|count]");
+                say(src, "Orders: /bot follow | attack | shield | jump | walk | run | stop, /bot calm, /bot slayer attack");
+                say(src, "Other: /bot list, /bot sloppy <0-5>, /bot commanders <1-27>, /bot clear");
                 return 1; });
 
         LiteralArgumentBuilder<ServerCommandSource> spawn = CommandManager.literal("spawn");
-        for (Type t : Type.values()) if (t != Type.MAFIA && t != Type.WRAITH) spawn.then(CommandManager.literal(t.id()).executes(c -> {
-            ServerCommandSource src = c.getSource();
-            if (!carpetPresent(src.getServer())) { say(src, "Bots need the Carpet mod on this server."); return 0; }
-            ServerPlayerEntity p = src.getPlayerOrThrow();
-            ServerWorld w = (ServerWorld) p.getEntityWorld();
-            Vec3d here = new Vec3d(p.getX(), p.getY(), p.getZ());
-            if (t == Type.NULL) {
-                // the Null always steps out of a nether portal
-                Vec3d f = cardinal(p.getYaw());
-                emerge(w, here.add(f.multiply(4)), f.multiply(-1), p.getNameForScoreboard(), -1);
-            } else spawn(src.getServer(), w, here, p.getNameForScoreboard(), t);
-            return 1; }));
+        for (Type t : Type.values()) if (t != Type.MAFIA && t != Type.WRAITH) spawn.then(CommandManager.literal(t.id())
+            .executes(c -> spawnType(c.getSource(), t, 1))
+            .then(CommandManager.argument("count", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 10))
+                .executes(c -> spawnType(c.getSource(), t, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "count")))));
         // /bot spawn mafia [1-5]
         LiteralArgumentBuilder<ServerCommandSource> mafia = CommandManager.literal("mafia")
             .executes(c -> spawnMafia(c.getSource(), 1));
@@ -289,11 +287,47 @@ public final class BotManager {
             say(c.getSource(), n + " slayer(s) are going after everyone.");
             return n; })));
 
+        // /bot list: who is here
+        bot.then(CommandManager.literal("list").executes(c -> {
+            ServerCommandSource src = c.getSource();
+            if (BOTS.isEmpty()) { say(src, "No bots right now."); return 0; }
+            say(src, BOTS.size() + " bot(s):");
+            int shown = 0;
+            for (Bot b : BOTS.values()) {
+                if (shown++ >= 20) { say(src, "... and " + (BOTS.size() - 20) + " more."); break; }
+                ServerPlayerEntity p = src.getServer().getPlayerManager().getPlayer(b.name);
+                String hp = p == null ? "joining" : String.format(Locale.ROOT, "%.1f hp", p.getHealth());
+                say(src, " " + b.name + " · " + b.type.id() + " · " + b.mode.name().toLowerCase(Locale.ROOT) + " · " + hp + " · owner " + b.owner);
+            }
+            return BOTS.size(); }));
+
         bot.then(CommandManager.literal("clear").executes(c -> {
             say(c.getSource(), "Removed " + clear(c.getSource().getServer()) + " bot(s).");
             return 1; }));
 
         dispatcher.register(bot);
+    }
+
+    /** /bot spawn <type> [count]: several bots arrive one after another, spread out beside the player. */
+    private static int spawnType(ServerCommandSource src, Type t, int count) {
+        if (!carpetPresent(src.getServer())) { say(src, "Bots need the Carpet mod on this server."); return 0; }
+        ServerPlayerEntity p = src.getPlayerOrThrow();
+        ServerWorld w = (ServerWorld) p.getEntityWorld();
+        MinecraftServer srv = src.getServer();
+        String owner = p.getNameForScoreboard();
+        Vec3d here = new Vec3d(p.getX(), p.getY(), p.getZ());
+        Vec3d f = cardinal(p.getYaw());
+        Vec3d side = new Vec3d(-f.z, 0, f.x);
+        for (int i = 0; i < count; i++) {
+            Vec3d off = side.multiply((i - (count - 1) / 2.0) * 2.2);
+            Vec3d at = here.add(off);
+            Runnable go = t == Type.NULL
+                ? () -> emerge(w, at.add(f.multiply(4)), f.multiply(-1), owner, -1) // the Null always steps out of a nether portal
+                : () -> spawn(srv, w, at, owner, t);
+            if (i == 0) go.run(); else later(i * 14, go);
+        }
+        say(src, count == 1 ? "Spawning a " + t.id() + "." : "Spawning " + count + " " + t.id() + " bots.");
+        return count;
     }
 
     private static int spawnWraith(ServerCommandSource src, boolean nullLook) {
@@ -1476,6 +1510,8 @@ public final class BotManager {
         p.teleport(w, p.getX(), w.getBottomY() - 80, p.getZ(), Set.of(), p.getYaw(), p.getPitch(), true);
     }
 
+    public static int count() { return BOTS.size(); }
+
     public static int clear(MinecraftServer s) {
         int n = BOTS.size();
         for (Bot b : BOTS.values()) { act(s, b, "kill"); removeWater(b); dropBuilt(b); }
@@ -2032,18 +2068,19 @@ public final class BotManager {
 
         // a flicker of attention elsewhere: half a second without aiming or swinging, now and then
         if (b.distract > 0) { b.distract--; chase(s, b, above ? hd > 2.5 : dist > 2.6); return; }
-        if (dist < 8 && RANDOM.nextDouble() < sloppy / 450.0) b.distract = 4 + RANDOM.nextInt(8);
+        if (dist < 8 && RANDOM.nextDouble() < sloppy * b.focus / 450.0) b.distract = 4 + RANDOM.nextInt(8);
         // low health: panic. Worse aim, jumpy, now and then a stumble
         boolean panic = health <= 6;
         if (panic && bot.isOnGround() && RANDOM.nextInt(20) == 0) act(s, b, "jump once");
         // turn toward the target over a few ticks instead of snapping, with a little error (none when he is overhead)
-        if (health < b.lastHealth - 0.4f) b.flinch = 8; // got hit: the mouse jerks, the next few swings are off
+        b.focus = Math.max(0.55, Math.min(1.8, b.focus + (RANDOM.nextDouble() - 0.5) * 0.03 + (1.0 - b.focus) * 0.002)); // form drifts slowly
+        if (health < b.lastHealth - 0.4f) { b.flinch = 8; b.focus = Math.min(1.8, b.focus + 0.1); } // got hit: the mouse jerks, the next few swings are off, and it gets rattled
         b.lastHealth = health;
         if (b.flinch > 0) b.flinch--;
         if (RANDOM.nextInt(200) == 0) b.skill = Math.max(0.5, Math.min(1.0, b.skill + (RANDOM.nextDouble() - 0.5) * 0.14)); // good and bad streaks
         double tSpeed = Math.hypot(target.getVelocity().x, target.getVelocity().z); // a running target is harder to track
         double miss = (hd < 1.5 ? 0.1 : (skilled ? 0.16 : 0.3) + tSpeed * 1.4) * (1.7 - b.skill) * (panic ? 2.5 : 1.0)
-            * sloppy * (b.flinch > 0 ? 2.5 : 1.0);
+            * sloppy * b.focus * (b.flinch > 0 ? 2.5 : 1.0);
         Vec3d want = new Vec3d(
             target.getX() + (RANDOM.nextDouble() - 0.5) * miss,
             target.getEyeY() - 0.25 + (RANDOM.nextDouble() - 0.5) * miss,
@@ -2099,7 +2136,7 @@ public final class BotManager {
         }
         if (b.attackCd > 0) {
             // an impatient click: swings before the cooldown is back (a weak hit) now and then
-            if (b.attackCd <= 5 && dist <= reach && RANDOM.nextDouble() < sloppy / 45.0) {
+            if (b.attackCd <= 5 && dist <= reach && RANDOM.nextDouble() < sloppy * b.focus / 45.0) {
                 act(s, b, "attack once");
                 b.attackCd = cooldown(b.type) + RANDOM.nextInt(4);
             }
@@ -2122,7 +2159,7 @@ public final class BotManager {
             b.critWait = 14;
             return;
         }
-        if (RANDOM.nextDouble() < sloppy / ((skilled ? 12 : 6) * b.skill + 1)) { b.attackCd = 2 + RANDOM.nextInt(7); return; } // hesitates, swings a moment late
+        if (RANDOM.nextDouble() < sloppy * b.focus / ((skilled ? 12 : 6) * b.skill + 1)) { b.attackCd = 2 + RANDOM.nextInt(7); return; } // hesitates, swings a moment late
         act(s, b, "attack once");
         b.attackCd = cooldown(b.type) + RANDOM.nextInt(skilled ? 4 : 7);
         act(s, b, "unsprint"); // sprint reset for extra knockback on the next hit
@@ -3033,7 +3070,7 @@ public final class BotManager {
             b.windCd = 160;
             return true;
         }
-        if (health <= 14 * b.nerve && b.appleCd <= 0 && hasApple(bot) && RANDOM.nextDouble() > 0.12 * sloppy) { // takes a moment to decide to eat // golden apple: back off, eat, go back to the weapon
+        if (health <= 14 * b.nerve && b.appleCd <= 0 && hasApple(bot) && RANDOM.nextDouble() > 0.12 * sloppy * b.focus) { // takes a moment to decide to eat // golden apple: back off, eat, go back to the weapon
             eatApple(s, b, bot, target, dist);
             return true;
         }

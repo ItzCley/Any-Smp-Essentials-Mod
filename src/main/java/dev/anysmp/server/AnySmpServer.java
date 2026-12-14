@@ -88,6 +88,16 @@ public class AnySmpServer implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, env) -> {
             LiteralArgumentBuilder<ServerCommandSource> root = CommandManager.literal("anysmp").requires(AnySmpServer::ownerOrConsole);
 
+            // /anysmp (or /anysmp help): everything in one place; /anysmp status: what is running right now
+            root.executes(c -> help(c.getSource()));
+            root.then(CommandManager.literal("help").executes(c -> help(c.getSource())));
+            root.then(CommandManager.literal("status").executes(c -> {
+                net.minecraft.server.MinecraftServer srv = c.getSource().getServer();
+                long on = dev.anysmp.feature.FeatureRegistry.ALL.stream().filter(ft -> CONFIG.isFeatureEnabled(ft.id())).count();
+                BotManager.say(c.getSource(), on + " of " + dev.anysmp.feature.FeatureRegistry.ALL.size() + " features on · "
+                    + srv.getPlayerManager().getCurrentPlayerCount() + " player(s) online · " + BotManager.count() + " bot(s)");
+                return 1; }));
+
             // /anysmp owner add|remove <player>: console only, so nobody can self-promote
             root.then(CommandManager.literal("owner").requires(src -> src.getEntity() == null)
                 .then(CommandManager.literal("add").then(CommandManager.argument("player", StringArgumentType.word()).executes(c -> {
@@ -120,7 +130,9 @@ public class AnySmpServer implements ModInitializer {
                 .then(CommandManager.argument("target", EntityArgumentType.player())
                     .then(CommandManager.argument("level", IntegerArgumentType.integer(0, StrengthManager.MAX)).executes(c -> {
                         ServerPlayerEntity t = EntityArgumentType.getPlayer(c, "target");
-                        StrengthManager.set(t, IntegerArgumentType.getInteger(c, "level"));
+                        int lvl = IntegerArgumentType.getInteger(c, "level");
+                        StrengthManager.set(t, lvl);
+                        c.getSource().sendFeedback(() -> BotManager.msg(t.getNameForScoreboard() + " now has Strength " + lvl + "."), true);
                         return 1; })))));
 
             // /anysmp heart remove <player> [amount] | reset <player>: takes extra (Heart item) hearts away again
@@ -155,6 +167,12 @@ public class AnySmpServer implements ModInitializer {
             BotManager.registerCommands(dispatcher, AnySmpServer::ownerOrConsole);
         });
         LOG.info("Any SMP Essentials loaded");
+    }
+
+    private static int help(ServerCommandSource src) {
+        BotManager.say(src, "/anysmp give <item|all> [player] · strength set <player> <0-5> · heart remove|reset <player> · strike <nuke|stab|wither> [x y z]");
+        BotManager.say(src, "/anysmp status · tp farlands · owner add|remove <player> (console only). Bots: /bot");
+        return 1;
     }
 
     private static ArgumentBuilder<ServerCommandSource, ?> giveNode(String name, java.util.function.Supplier<List<ItemStack>> items) {
