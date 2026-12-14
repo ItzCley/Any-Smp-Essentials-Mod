@@ -309,7 +309,7 @@ public final class BotManager {
     }
 
     /** /bot spawn <type> [count]: several bots arrive one after another, spread out beside the player. */
-    private static int spawnType(ServerCommandSource src, Type t, int count) {
+    private static int spawnType(ServerCommandSource src, Type t, int count) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!carpetPresent(src.getServer())) { say(src, "Bots need the Carpet mod on this server."); return 0; }
         ServerPlayerEntity p = src.getPlayerOrThrow();
         ServerWorld w = (ServerWorld) p.getEntityWorld();
