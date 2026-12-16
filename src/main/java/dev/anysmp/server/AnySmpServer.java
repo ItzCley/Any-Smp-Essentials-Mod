@@ -67,6 +67,7 @@ public class AnySmpServer implements ModInitializer {
         BotManager.register();
         AbilityEvents.register();
         dev.anysmp.server.items.NullTotem.register();
+        dev.anysmp.server.abyss.Abyss.register();
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.register(srv -> SERVER = srv);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(srv -> SERVER = null);
         StrengthManager.register();
@@ -151,6 +152,12 @@ public class AnySmpServer implements ModInitializer {
                 p.addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(net.minecraft.entity.effect.StatusEffects.SLOW_FALLING, 600, 0));
                 return 1; })));
 
+            // /anysmp abyss [leave]: the dark dimension under the overworld's bedrock
+            root.then(CommandManager.literal("abyss")
+                .executes(c -> dev.anysmp.server.abyss.Abyss.enter(c.getSource().getServer(), c.getSource().getPlayerOrThrow()) ? 1 : 0)
+                .then(CommandManager.literal("leave")
+                    .executes(c -> dev.anysmp.server.abyss.Abyss.leave(c.getSource().getServer(), c.getSource().getPlayerOrThrow()) ? 1 : 0)));
+
             // /anysmp strike <nuke|stab|wither> [x y z]
             LiteralArgumentBuilder<ServerCommandSource> strike = CommandManager.literal("strike");
             for (RodType t : RodType.values()) {
@@ -171,7 +178,7 @@ public class AnySmpServer implements ModInitializer {
 
     private static int help(ServerCommandSource src) {
         BotManager.say(src, "/anysmp give <item|all> [player] · strength set <player> <0-5> · heart remove|reset <player> · strike <nuke|stab|wither> [x y z]");
-        BotManager.say(src, "/anysmp status · tp farlands · owner add|remove <player> (console only). Bots: /bot");
+        BotManager.say(src, "/anysmp status · abyss [leave] · tp farlands · owner add|remove <player> (console only). Bots: /bot");
         return 1;
     }
 

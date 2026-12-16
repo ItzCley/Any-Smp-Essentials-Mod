@@ -1,0 +1,11 @@
+{
+  "type": "anysmp:abyss",
+  "generator": {
+    "type": "minecraft:noise",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "anysmp:abyss"
+    },
+    "settings": "anysmp:abyss"
+  }
+}
