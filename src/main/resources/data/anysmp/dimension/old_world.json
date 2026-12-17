@@ -1,0 +1,11 @@
+{
+  "type": "anysmp:old_world",
+  "generator": {
+    "type": "minecraft:noise",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "anysmp:old_world"
+    },
+    "settings": "minecraft:overworld"
+  }
+}

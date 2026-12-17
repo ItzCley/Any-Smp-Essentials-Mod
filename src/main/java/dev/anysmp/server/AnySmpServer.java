@@ -152,6 +152,19 @@ public class AnySmpServer implements ModInitializer {
                 p.addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(net.minecraft.entity.effect.StatusEffects.SLOW_FALLING, 600, 0));
                 return 1; })));
 
+            // /anysmp oldworld: jump straight to the old world (owners, for testing); falling out of the library hole does the same
+            root.then(CommandManager.literal("oldworld").executes(c -> {
+                ServerPlayerEntity pl = c.getSource().getPlayerOrThrow();
+                net.minecraft.server.world.ServerWorld ow2 = c.getSource().getServer().getWorld(dev.anysmp.server.abyss.Abyss.OLD_KEY);
+                if (ow2 == null) { BotManager.say(c.getSource(), "The old world did not load on this server."); return 0; }
+                pl.teleport(ow2, pl.getX(), 150, pl.getZ(), java.util.Set.of(), pl.getYaw(), pl.getPitch(), true);
+                return 1; }));
+
+            // /anysmp real_coords: the F3 screen is blanked in the Abyss, so this is the only way to see where you are
+            root.then(CommandManager.literal("real_coords").executes(c -> {
+                BotManager.say(c.getSource(), dev.anysmp.server.abyss.Abyss.realCoords(c.getSource().getPlayerOrThrow()));
+                return 1; }));
+
             // /anysmp abyss [leave]: the dark dimension under the overworld's bedrock
             root.then(CommandManager.literal("abyss")
                 .executes(c -> dev.anysmp.server.abyss.Abyss.enter(c.getSource().getServer(), c.getSource().getPlayerOrThrow()) ? 1 : 0)
@@ -178,7 +191,7 @@ public class AnySmpServer implements ModInitializer {
 
     private static int help(ServerCommandSource src) {
         BotManager.say(src, "/anysmp give <item|all> [player] · strength set <player> <0-5> · heart remove|reset <player> · strike <nuke|stab|wither> [x y z]");
-        BotManager.say(src, "/anysmp status · abyss [leave] · tp farlands · owner add|remove <player> (console only). Bots: /bot");
+        BotManager.say(src, "/anysmp status · abyss [leave] · real_coords · tp farlands · owner add|remove <player> (console only). Bots: /bot");
         return 1;
     }
 

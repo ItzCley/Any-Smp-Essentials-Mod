@@ -30,6 +30,7 @@ public final class AbyssFeatures {
         reg("obelisk", new Obelisk(DefaultFeatureConfig.CODEC));
         reg("crypt", new Crypt(DefaultFeatureConfig.CODEC));
         reg("altar", new Altar(DefaultFeatureConfig.CODEC));
+        reg("dead_trunk", new DeadTrunk(DefaultFeatureConfig.CODEC));
     }
 
     private static void reg(String id, Feature<DefaultFeatureConfig> f) {
@@ -201,6 +202,28 @@ public final class AbyssFeatures {
                 set(w, px, y0, pz, Blocks.BLACKSTONE_WALL.getDefaultState());
                 set(w, px, y0 + 1, pz, Blocks.BLACKSTONE_WALL.getDefaultState());
                 set(w, px, y0 + 2, pz, i % 2 == 0 ? Blocks.SKELETON_SKULL.getDefaultState() : Blocks.WITHER_SKELETON_SKULL.getDefaultState());
+            }
+            return true;
+        }
+    }
+
+    // ---------- the old world: bare oak trunks standing in the grass, no leaves ----------
+
+    static final class DeadTrunk extends Feature<DefaultFeatureConfig> {
+        DeadTrunk(Codec<DefaultFeatureConfig> codec) { super(codec); }
+
+        @Override
+        public boolean generate(FeatureContext<DefaultFeatureConfig> ctx) {
+            StructureWorldAccess w = ctx.getWorld();
+            Random r = ctx.getRandom();
+            BlockPos o = ctx.getOrigin();
+            BlockState below = w.getBlockState(o.down());
+            if (!w.getBlockState(o).isAir() || !(below.isOf(Blocks.GRASS_BLOCK) || below.isOf(Blocks.DIRT) || below.isOf(Blocks.SAND))) return false;
+            int h = 4 + r.nextInt(6);
+            for (int i = 0; i < h; i++) {
+                BlockPos at = o.up(i);
+                if (!w.getBlockState(at).isAir()) break;
+                w.setBlockState(at, Blocks.OAK_LOG.getDefaultState(), Block.NOTIFY_LISTENERS);
             }
             return true;
         }
